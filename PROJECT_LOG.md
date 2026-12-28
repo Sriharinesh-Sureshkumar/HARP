@@ -1,0 +1,113 @@
+# HARP project log
+
+Append only. Old entries are never rewritten; mistakes are corrected by a new entry.
+Nothing here has been validated by a mine. HARP is a prototype.
+
+## Stage 1 task list
+
+1. Project skeleton, log, CI
+2. Truck data: Cat 777 curves, weights, tyre grip, rolling resistance (**owner approves**)
+3. Map data: Bingham Canyon roads and heights (**owner approves**)
+4. Physics for one road
+5. Comparison with published Cat 777 travel times
+6. Shortest route and speed-aware Dijkstra
+7. A*
+8. Fuel, route comparison, `harp` command
+9. API
+10. 2D map and editor
+11. Height chart and 3D view
+12. README, credits, deployment guide
+
+Tasks 4 onwards wait for approval of tasks 2 and 3.
+
+Later: Stage 2 (rain, damaged roads, saved scenarios, CSV import), Stage 3 (fleet
+simulator: queues, dispatch, tonnes per shift), experiments with ALT and D* Lite.
+
+---
+
+## 2026-12-29: Research and decisions
+
+### What was checked
+- **PathFinder**, the earlier project: 23 tests in the repo (counted, not run).
+  All three web presets returned errors when sent to the live API with the
+  default start and end. Its searches work only on grids.
+- **Physics:** total resistance = grade % + rolling resistance %. Pull is limited
+  by engine power and by tyre grip.
+  Source: [KSU CE419 notes](https://faculty.ksu.edu.sa/sites/default/files/4.CE419-Ch4.2_0.pdf)
+- **Travel time with acceleration:** a thesis compares its Cat 777 results with
+  TALPAC, a commercial tool. It uses an older 777.
+  Source: [Perdomo, Virginia Tech](https://vtechworks.lib.vt.edu/server/api/core/bitstreams/f3d6a038-3fa9-482f-89b6-0671f9081241/content)
+- **Truck data:** rimpull and retarder charts are published and readable.
+  Source: [Cat 777 specifications AEXQ3420-05](https://s7d2.scene7.com/is/content/Caterpillar/CM20261014-d94f2-4f582)
+- **Rolling resistance:** 1.2% to 20% for radial tyres, by road condition.
+  Source: [Caterpillar](https://www.cat.com/en_US/articles/ci-articles/rolling-resistance-factors.html)
+- **Fuel:** 0.213 to 0.268 kg/kWh, a general diesel range. No figure was found for
+  this exact engine.
+  Source: [Bor Institute paper](https://scindeks-clanci.ceon.rs/data/pdf/2334-8836/2021/2334-88362103029J.pdf)
+- **Algorithms:** [ALT](https://www.cs.princeton.edu/courses/archive/spring06/cos423/Handouts/GH05.pdf)
+  and [D* Lite](https://cse-robotics.engr.tamu.edu/dshell/cs625/aaai02b.pdf).
+  The planned map has about 119 junctions, so neither is expected to matter yet.
+- **Existing tools:** [OpenMines](https://github.com/370025263/openmines) and
+  [Mining-Gym](https://github.com/CBCodeHub/Mining-Gym) simulate truck dispatch; no
+  road graph or gradient model was found in their docs.
+  [Deswik](https://www.deswik.com/products/lhs) and
+  [Hexagon](https://blog.hexagon.com/hexagon-mining-introduces-hxgn-dynamic-haulage/)
+  advertise commercial haulage planning (read through search results only).
+  HARP must not claim to be the first of its kind.
+- **Bingham Canyon map:** 105 mapped road pieces within 2.5 km of the pit centre and
+  1-metre public elevation data. "Code 26 Haul Road" is about 3.0 km long with a
+  median gradient of 9.5%. One unnamed road showed 27% spikes, cause not yet known.
+
+### Not opened
+Micromine's cycle-time page (empty reply), one Cat 777G brochure (dead link) and a
+University of Wollongong dataset page (access refused).
+
+### Decisions
+
+| Topic | Options offered | Recommended | Chosen | Reason |
+|---|---|---|---|---|
+| Location | Subpackage, second package, two PyPI projects, new repo | Subpackage | **New repo** | Owner's choice; reason not stated |
+| Physics and search | Set junction speeds, speed-aware search, steady search then re-check, steady only, time-fuel trade-offs, ALT and D* Lite | First set junction speeds, later speed-aware search | **Speed-aware Dijkstra and A\*** | Owner wants a realistic model and isn't tied to the original algorithms |
+| Truck | Cat 777, 777 and 793, 793, power formula | Cat 777 | **Cat 777** | Owner asked for the easiest truck with complete data |
+| Map format | Own JSON, CSV, GeoJSON, DXF | JSON, CSV later | **JSON and CSV, with a visual editor** | Owner wants to see the map |
+| First map | Synthetic then traced, traced first, synthetic only, wait for mine data | Synthetic then traced | **Real mine first** | Owner's choice. Public data for Bingham Canyon was then found |
+| Display | 2D, 2D and 3D, full 3D, satellite | 2D and height chart | **2D editor and 3D view** | Owner's choice; reason not stated |
+| Goal | Routes then fleet, routes only, fleet first, what-if tool | Routes then fleet | **Routes then fleet** | Fleet simulation needs good travel times |
+| Stack | Python + React TypeScript, React JavaScript, C++ engine, all TypeScript | Python + React TypeScript | **Python + React TypeScript** | Builds on known tools |
+| Name | haulroute, pitroute, haulpath, pithaul | haulroute | **HARP** | Owner's own name. `harp` is taken on PyPI, so the package there is `harp-haul` |
+| Hosting | All Vercel, Vercel + Render, saved results, local | All Vercel | **Vercel + Render** | Owner's choice. Render's free plan sleeps, so the site must show a waking message |
+| Log | Log only, both files, neither, short public log | Log only | **Commit the log, keep `CLAUDE.md` local** | Shows the reasoning, keeps working rules private |
+| Checking | Hand + thesis + random, basic, professor review, wait for data | Hand + thesis + random | **Hand + thesis + random** | Strongest evidence available without mine data |
+| PathFinder repo | Fix first, fix later, leave, archive | Fix first | **Archive** | Owner's choice; reason not stated |
+
+### Known weak points
+- `import harp` clashes with the unrelated PyPI package `harp` if both are installed.
+- Road surfaces, most speed limits, idle fuel, and load and dump points will be
+  assumptions, and must be labelled.
+- Road drawings and elevation data may come from different dates.
+
+---
+
+## 2026-12-29: Task 1, project skeleton
+
+**Done:** package skeleton, one test, CI, licence, README and this log.
+
+**Decision:** pytest was not installed. Options were a virtual environment
+(recommended), a global install, built-in `unittest`, or the owner installing it.
+Chosen: **virtual environment** in `.venv`.
+
+**Set by default, open to change:** Python 3.11 or newer, with CI on 3.11 and 3.12.
+MIT licence for the code, as in PathFinder.
+
+**Files added:** `pyproject.toml`, `harp/__init__.py`, `tests/test_package.py`,
+`.github/workflows/ci.yml`, `.gitignore`, `LICENSE`, `README.md`, `PROJECT_LOG.md`.
+`CLAUDE.md` was also created, and is git-ignored.
+
+**Commands and results:**
+- `python -m venv .venv`, then `pip install -e ".[dev]"`: worked, pytest 9.2.0
+- `python -m pytest -v`: 1 passed (Python 3.12.10, Windows)
+- CI has not run yet, because nothing has been pushed.
+
+**Problems:** none.
+
+**Open questions:** none for this task. Next is task 2, the truck data.

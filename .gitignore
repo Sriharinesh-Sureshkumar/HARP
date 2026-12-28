@@ -1,0 +1,27 @@
+# Claude Code working rules: kept on this computer only
+CLAUDE.md
+.claude/
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+.pytest_cache/
+dist/
+build/
+
+# Frontend
+node_modules/
+.vite/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+
+# Editors, OS, logs
+.vscode/
+Thumbs.db
+desktop.ini
+*.log

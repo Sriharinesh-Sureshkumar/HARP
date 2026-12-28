@@ -1,0 +1,105 @@
+{
+  "name": "Cat 777 (Tier 2 Equivalent engine)",
+  "source": {
+    "title": "777 Off-Highway Truck, Technical Specifications, AEXQ3420-05",
+    "url": "https://s7d2.scene7.com/is/content/Caterpillar/CM20261014-d94f2-4f582"
+  },
+  "mass_kg": {
+    "page": 6,
+    "note": "X Body without liner, full fuel tank",
+    "empty": 67947,
+    "payload": 96707,
+    "loaded": 164654
+  },
+  "drive_axle_load_share": {
+    "page": 3,
+    "note": "Rear axle, approximate. The rear wheels are the driven wheels.",
+    "empty": 0.58,
+    "loaded": 0.67
+  },
+  "engine_net_power_kw": {
+    "page": 2,
+    "note": "SAE J1349",
+    "value": 704
+  },
+  "rimpull": {
+    "page": 17,
+    "note": "Read from chart pixels. Highest curve across all gears, at sea level. Tonnes-force.",
+    "points": [
+      { "speed_kmh": 0.59, "rimpull_tf": 57.24 },
+      { "speed_kmh": 1.14, "rimpull_tf": 55.76 },
+      { "speed_kmh": 1.91, "rimpull_tf": 52.8 },
+      { "speed_kmh": 2.81, "rimpull_tf": 48.36 },
+      { "speed_kmh": 3.58, "rimpull_tf": 43.92 },
+      { "speed_kmh": 4.3, "rimpull_tf": 39.48 },
+      { "speed_kmh": 5.17, "rimpull_tf": 35.05 },
+      { "speed_kmh": 6.12, "rimpull_tf": 30.61 },
+      { "speed_kmh": 7.0, "rimpull_tf": 28.2 },
+      { "speed_kmh": 7.5, "rimpull_tf": 27.74 },
+      { "speed_kmh": 8.0, "rimpull_tf": 26.94 },
+      { "speed_kmh": 8.5, "rimpull_tf": 25.61 },
+      { "speed_kmh": 9.0, "rimpull_tf": 24.26 },
+      { "speed_kmh": 9.5, "rimpull_tf": 22.38 },
+      { "speed_kmh": 10.0, "rimpull_tf": 21.39 },
+      { "speed_kmh": 10.5, "rimpull_tf": 20.77 },
+      { "speed_kmh": 11.0, "rimpull_tf": 20.13 },
+      { "speed_kmh": 12.0, "rimpull_tf": 18.59 },
+      { "speed_kmh": 13.0, "rimpull_tf": 16.92 },
+      { "speed_kmh": 14.0, "rimpull_tf": 15.47 },
+      { "speed_kmh": 15.0, "rimpull_tf": 14.7 },
+      { "speed_kmh": 16.0, "rimpull_tf": 13.93 },
+      { "speed_kmh": 17.0, "rimpull_tf": 12.88 },
+      { "speed_kmh": 18.0, "rimpull_tf": 11.87 },
+      { "speed_kmh": 19.0, "rimpull_tf": 11.4 },
+      { "speed_kmh": 20.0, "rimpull_tf": 11.03 },
+      { "speed_kmh": 22.0, "rimpull_tf": 10.23 },
+      { "speed_kmh": 23.0, "rimpull_tf": 9.62 },
+      { "speed_kmh": 25.0, "rimpull_tf": 8.57 },
+      { "speed_kmh": 26.0, "rimpull_tf": 8.38 },
+      { "speed_kmh": 28.0, "rimpull_tf": 7.95 },
+      { "speed_kmh": 30.0, "rimpull_tf": 7.46 },
+      { "speed_kmh": 31.0, "rimpull_tf": 7.21 },
+      { "speed_kmh": 34.0, "rimpull_tf": 6.29 },
+      { "speed_kmh": 36.0, "rimpull_tf": 6.2 },
+      { "speed_kmh": 37.0, "rimpull_tf": 6.01 },
+      { "speed_kmh": 40.0, "rimpull_tf": 5.55 },
+      { "speed_kmh": 43.0, "rimpull_tf": 5.06 },
+      { "speed_kmh": 44.0, "rimpull_tf": 4.87 },
+      { "speed_kmh": 46.0, "rimpull_tf": 4.72 },
+      { "speed_kmh": 48.0, "rimpull_tf": 4.53 },
+      { "speed_kmh": 50.0, "rimpull_tf": 4.44 },
+      { "speed_kmh": 54.0, "rimpull_tf": 4.16 },
+      { "speed_kmh": 58.0, "rimpull_tf": 3.79 },
+      { "speed_kmh": 60.0, "rimpull_tf": 3.61 },
+      { "speed_kmh": 62.0, "rimpull_tf": 3.14 },
+      { "speed_kmh": 64.0, "rimpull_tf": 2.59 },
+      { "speed_kmh": 66.0, "rimpull_tf": 2.13 },
+      { "speed_kmh": 66.8, "rimpull_tf": 1.94 }
+    ]
+  },
+  "retarder": {
+    "page": 13,
+    "note": "Read from chart pixels. Solid line: continuous downhill, no engine brake, 32 C, sea level. Each force is the lowest reading in that gear, rounded down. Speeds are the gear limits from page 2. Tonnes-force.",
+    "gears": [
+      { "gear": 1, "max_speed_kmh": 10.9, "force_tf": 37.9 },
+      { "gear": 2, "max_speed_kmh": 14.8, "force_tf": 27.8 },
+      { "gear": 3, "max_speed_kmh": 20.1, "force_tf": 21.1 },
+      { "gear": 4, "max_speed_kmh": 27.1, "force_tf": 14.9 },
+      { "gear": 5, "max_speed_kmh": 36.8, "force_tf": 11.0 },
+      { "gear": 6, "max_speed_kmh": 49.4, "force_tf": 8.4 },
+      { "gear": 7, "max_speed_kmh": 67.1, "force_tf": 6.3 }
+    ]
+  },
+  "fuel": {
+    "note": "General range for diesel engines at full power, not a figure for this engine. Density is for the fuel bought by the mine in the study.",
+    "source": {
+      "title": "Fuel consumption of the BelAz dump trucks, Mining & Metallurgy Engineering Bor, 3-4/2021, p. 32",
+      "url": "https://scindeks-clanci.ceon.rs/data/pdf/2334-8836/2021/2334-88362103029J.pdf"
+    },
+    "specific_consumption_kg_per_kwh": {
+      "low": 0.213,
+      "high": 0.268
+    },
+    "density_kg_per_l": 0.8318
+  }
+}

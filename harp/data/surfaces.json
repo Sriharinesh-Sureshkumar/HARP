@@ -1,0 +1,38 @@
+{
+  "rolling_resistance": {
+    "note": "Radial tyre column, because the Cat 777's standard tyre (27.00R49) is radial. Percent of weight.",
+    "source": {
+      "title": "Caterpillar, Rolling Resistance Factors",
+      "url": "https://www.cat.com/en_US/articles/ci-articles/rolling-resistance-factors.html"
+    },
+    "surfaces": [
+      { "id": "A", "description": "Hard, smooth: concrete, cold asphalt or dirt. No penetration or flexing", "percent": 1.2 },
+      { "id": "B", "description": "Firm, smooth, rolling. Flexes slightly under load. Maintained, watered", "percent": 2.5 },
+      { "id": "C", "description": "Rutted dirt. Flexes under load. Little maintenance, no water. 25 mm penetration or flexing", "percent": 4.0 },
+      { "id": "D", "description": "Rutted dirt. Flexes under load. Little maintenance, no water. 50 mm penetration or flexing", "percent": 5.0 },
+      { "id": "E", "description": "Soft rutted dirt. No maintenance. 100 mm penetration or flexing", "percent": 8.0 },
+      { "id": "F", "description": "Loose gravel. At least 150 mm penetration or flexing", "percent": 10.0 },
+      { "id": "G", "description": "Soft rutted dirt. No maintenance. 200 mm penetration or flexing", "percent": 14.0 },
+      { "id": "H", "description": "Very soft, muddy, rutted. 300 mm penetration or flexing", "percent": 20.0 }
+    ]
+  },
+  "traction": {
+    "note": "Rubber tyre column, typical values. These surface names come from a different source and do not match the rolling resistance surfaces.",
+    "source": {
+      "title": "KSU CE419 Chapter 4 Part 2, Table 4-2",
+      "url": "https://faculty.ksu.edu.sa/sites/default/files/4.CE419-Ch4.2_0.pdf"
+    },
+    "surfaces": [
+      { "description": "Concrete, dry", "coefficient": 0.9 },
+      { "description": "Concrete, wet", "coefficient": 0.8 },
+      { "description": "Earth or clay loam, dry", "coefficient": 0.6 },
+      { "description": "Earth or clay loam, wet", "coefficient": 0.45 },
+      { "description": "Gravel, loose", "coefficient": 0.35 },
+      { "description": "Quarry pit", "coefficient": 0.65 },
+      { "description": "Sand, dry, loose", "coefficient": 0.25 },
+      { "description": "Sand, wet", "coefficient": 0.4 },
+      { "description": "Snow, packed", "coefficient": 0.2 },
+      { "description": "Ice", "coefficient": 0.1 }
+    ]
+  }
+}

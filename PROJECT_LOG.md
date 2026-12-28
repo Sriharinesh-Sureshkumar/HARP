@@ -111,3 +111,60 @@ MIT licence for the code, as in PathFinder.
 **Problems:** none.
 
 **Open questions:** none for this task. Next is task 2, the truck data.
+
+---
+
+## 2026-12-29: Task 2, truck and surface data (waiting for owner's approval)
+
+**Done:** Cat 777 weights, engine power, uphill and downhill curves, plus rolling
+resistance and tyre grip tables. Every value has a source in the JSON files.
+
+**How the curves were read:** the charts are pictures inside the Cat 777 PDF. They
+were decoded at full size, and pixels were converted to units using the printed grid.
+- Rimpull: 49 points, the highest curve across all gears. Grid lines were at most
+  0.06 km/h and 0.05 t from their printed values.
+- Retarder: the chart prints no force scale. It was worked out from the 5% to 25%
+  grade lines, which all gave the same scale (18.0 pixels per tonne).
+
+**Checks:**
+- 12 chart points left out of the data are matched within 2.1% by straight lines
+  between stored points.
+- Wheel power peaks at 613 kW, 87% of the 704 kW net engine power.
+- Gear-change speeds on the retarder chart match the printed gear speeds within
+  0.15 km/h.
+- The chart's loaded-weight lines read 164.7 t and 164.6 t; the weight table says
+  164.654 t.
+
+**Finding:** Caterpillar's chart lines follow the sine of the slope angle, not simply
+grade % x weight. The difference is about 4% at 30% grade and under 1% at 10%.
+
+**Choices proposed for approval:**
+- Retarder: continuous downhill, solid line. The legend marks the dash-dot line as
+  the engine brake, so the solid line is taken as without it. This gives lower, more
+  cautious downhill speeds.
+- Lowest retarder reading in each gear, also cautious.
+- Truck: Tier 2 Equivalent engine, X Body without liner.
+- Rolling resistance: radial tyre column, because the standard tyre is radial.
+
+**Files:** added `harp/data/cat_777.json`, `harp/data/surfaces.json`,
+`tests/test_data.py`. Changed `pyproject.toml` so the data files are installed.
+
+**Commands and results:** `python -m pytest -v`: 18 passed.
+
+**Problems and fixes:**
+- The first automatic scale search for the retarder chart matched the wrong lines. It
+  was recalculated from the raw readings and checked against all five grade lines.
+- The task 1 push had not reached GitHub when this task began: no `harp` repository
+  was visible and no remote branch was recorded locally.
+
+**Open questions:**
+- The charts are for sea level, but the Bingham Canyon roads sampled are about 1,400
+  to 2,300 m high. Thinner air may reduce engine power. No correction is applied.
+- Rolling resistance and tyre grip come from different sources with different surface
+  names. Pairing them for a road will be an assumption, decided with the map.
+- The fuel figures are a general diesel range, not for this engine.
+
+**Correction, same day:** drawing the data over the original charts showed that the
+retarder forces for some gears were slightly above the lowest point of the line. All
+seven were measured again across the whole gear and rounded down to 0.1 t. The values
+in `cat_777.json` are the corrected ones.

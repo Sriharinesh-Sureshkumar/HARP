@@ -24,5 +24,8 @@ Repository = "https://github.com/Sriharinesh-Sureshkumar/harp"
 [tool.setuptools]
 packages = ["harp"]
 
+[tool.setuptools.package-data]
+harp = ["data/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

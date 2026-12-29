@@ -614,3 +614,62 @@ faster in every case, by 0.2% to 1.7%.
   work before the website.
 
 **Open question:** the speed step. 5 km/h is still used and recommended.
+
+---
+
+## 2026-12-29: Task 10, faster route planning
+
+**Owner's decisions:** speed up the physics and save road answers in a file (not A* only,
+and not 10 km/h steps). Keep the 5 km/h speed step. Several trucks, with fast forward, come
+after the basic website. Suggested measure for comparing truck plans: tonnes moved in the
+period. Loading and dumping times will need sources first.
+
+**Why:** 96% of the time went on driving physics, not on searching, so A* alone would not
+have fixed it.
+
+**What changed**
+1. **No repeated work.** Each road's limits are worked out once, not again for every speed.
+   Two drives that start at the same speed share everything up to where they differ.
+2. **Smarter steps.** Holding a speed or braking is worked out in one go. Otherwise steps
+   are 0.25 m to 5 m: small when the speed changes quickly, longer when it is steady.
+   Before, every step was about 1 m.
+3. **Saved answers** (`harp/saved.py`). Each road is stored under a fingerprint of its shape
+   and limits, so changing a road only redoes that road and the corners into it. The file
+   name depends on the truck, load, driving, grip and physics code, so an old answer is not
+   used after any of them changes. Saving is off unless a folder is given.
+
+**Time for the 12 one-way Bingham trips (owner's computer, one run each):**
+
+| Version | Time |
+|---|---|
+| Before | 39.6 s |
+| Faster physics, nothing saved | 7.4 s |
+| With saved answers, in a new run | 1.6 to 1.9 s, of which 0.5 s is opening the map |
+
+With saved answers a single trip took 0.02 to 0.35 s. The first trip on a new map took
+up to 2 s. The two saved files for Bingham are 0.5 and 0.7 MB.
+
+**Are the answers still right?** Old and new were compared with very fine 0.1 m steps on
+6,272 drives over Bingham's roads:
+
+| Version | Worst single drive | Total time |
+|---|---|---|
+| Before | 10.3% out | +0.14% |
+| Now | 1.3% out | +0.02% |
+
+The savings from task 9 are unchanged at 1.4% and 0.7%. The check against every possible
+route also gives the same result: 1 of 200 trips missed, by 0.08%, now in 10 s instead
+of 137 s.
+
+**Problem found and fixed:** the old physics could crash when rounding made the distance
+left slightly less than zero. The new version always finishes at exactly zero.
+
+**Files:** added `harp/saved.py`, `tests/test_saved.py` and `tests/helpers.py`. Changed
+`harp/physics.py`, `harp/search.py`, `tests/test_physics.py`, `tests/test_search.py` and
+`pyproject.toml` (so tests can share helpers).
+
+**Commands and results:** `python -m pytest -q`: 143 passed, 1 expected failure (road 2),
+in about 12 s, down from about 50 s.
+
+**Known limit:** these times are from one computer. The website's free server will probably
+be slower, and has not been measured.

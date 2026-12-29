@@ -11,10 +11,12 @@ Speeds are rounded DOWN to a step, so a route never uses speed the truck lacks.
 import heapq
 import math
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 from harp.driving import SAFE
-from harp.physics import add_bends, drive, road_points, road_slices, why_closed
-from harp.turns import bend_radii
+from harp.physics import Path, add_bends, drive, road_points, road_slices, why_closed
+from harp.saved import SavedAnswers, fingerprint
+from harp.turns import LOOK_M, bend_radii
 
 SPEED_STEP_KMH = 5
 
@@ -36,17 +38,45 @@ class Route:
     seconds: float
 
 
-class Trip:
-    """One truck, one load and one way of driving on one map."""
+class PreparedRoad:
+    """One road with its corners, and every answer worked out for it so far."""
 
-    def __init__(self, network, truck, load, driving=SAFE):
+    def __init__(self, trip, slices):
+        self.trip, self.slices = trip, slices
+        saved = trip._saved
+        self.answers = saved.roads.setdefault(fingerprint(slices), {}) if saved else {}
+
+    @cached_property
+    def path(self):
+        # Only built when an answer is missing.
+        return Path(self.trip.truck, self.trip.load, self.slices, self.trip.network.traction, self.trip.driving)
+
+
+def _near(points):
+    """The first points, up to just past the distance used to measure a bend."""
+    walked = 0.0
+    for i in range(1, len(points)):
+        walked += math.dist(points[i - 1][:2], points[i][:2])
+        if walked >= LOOK_M:
+            return points[:i + 1]
+    return points
+
+
+class Trip:
+    """One truck, one load and one way of driving on one map.
+
+    With a folder, road answers are read from there, and save() keeps new ones.
+    """
+
+    def __init__(self, network, truck, load, driving=SAFE, folder=None):
         self.network, self.truck, self.load, self.driving = network, truck, load, driving
         self.exits = {}  # junction -> [(leg, junction at the other end)]
         self.slices = {}  # leg -> its slices
         self.closed = {}  # leg -> why this truck may not use it
         self.points = {}  # leg -> its points in driving order
         self.ends = {}  # leg -> junction at its far end
-        self._drives, self._corners = {}, {}
+        self._corners, self._roads = {}, {}
+        self._saved = SavedAnswers(folder, truck, load, driving, network.traction) if folder else None
         for road in network.roads.values():
             if road.blocked:
                 continue
@@ -132,13 +162,12 @@ class Trip:
         The corners into and out of the road are included. With nothing following, the
         truck stops at the end.
         """
-        slices, corner_kmh = self.with_corners(last, leg, following)
-        key = slices, entry_kmh, step_kmh, corner_kmh
-        if key not in self._drives:
+        road, corner_kmh = self.with_corners(last, leg, following)
+        key = f"{entry_kmh!r},{float(step_kmh)!r},{corner_kmh!r}"
+        if key not in road.answers:
             ways, limit = [], corner_kmh
             while limit >= 0:
-                result = drive(self.truck, self.load, slices, self.network.traction,
-                               self.driving, entry_kmh, limit)
+                result = road.path.drive(entry_kmh, limit)
                 if result is None:
                     break  # too fast to slow down that much
                 # The tiny amount stops 24.9999999 from being rounded down to 20.
@@ -152,22 +181,31 @@ class Trip:
                     limit = exit_kmh
                 else:
                     limit = exit_kmh - step_kmh  # next, choose to leave slower
-            self._drives[key] = ways
-        return self._drives[key]
+            road.answers[key] = ways
+            if self._saved:
+                self._saved.changed = True
+        return road.answers[key]
 
     def with_corners(self, last, leg, following):
-        """(the road's slices with the corners at both ends, the speed limit at its far end)"""
+        """(the road with the corners at both ends, the speed limit at its far end)"""
         key = last, leg, following
         if key not in self._corners:
-            before = self.points[last][:-1] if last else []
-            after = self.points[following][1:] if following else []
+            before = _near(self.points[last][-2::-1])[::-1] if last else []
+            after = _near(self.points[following][1:]) if following else []
             radii = bend_radii(before + self.points[leg] + after)
             radii = radii[len(before):len(radii) - len(after)]
             # Bends too wide to slow any truck count as straight, so equal cases share one answer.
             radii = [r if self.turning_kmh(r) < self.truck.top_speed_kmh else math.inf for r in radii]
             slices = tuple(replace(s, radius=min(a, b)) for s, a, b in zip(self.slices[leg], radii, radii[1:]))
-            self._corners[key] = slices, self.turning_kmh(radii[-1]) if following else 0.0
+            if slices not in self._roads:
+                self._roads[slices] = PreparedRoad(self, slices)
+            self._corners[key] = self._roads[slices], self.turning_kmh(radii[-1]) if following else 0.0
         return self._corners[key]
+
+    def save(self):
+        """Keep the road answers in the folder for next time."""
+        if self._saved:
+            self._saved.save()
 
     def turning_kmh(self, radius):
         return self.driving.turning_speed(self.truck, self.network.traction, radius) * 3.6

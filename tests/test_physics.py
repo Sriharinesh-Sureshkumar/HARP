@@ -11,7 +11,7 @@ import harp.physics
 from harp.driving import CHART_LIMIT, SAFE, ULTRA_SAFE
 from harp.loader import load_bingham, load_map, read_harp
 from harp.network import MapError
-from harp.physics import GRAVITY, Slice, drive, road_slices, why_closed
+from harp.physics import GRAVITY, Path, Slice, drive, road_slices, why_closed
 from harp.truck import load_truck
 
 CAT = load_truck()
@@ -99,7 +99,8 @@ def test_random_roads_never_break_a_limit(load):
 def test_smaller_steps_give_the_same_answer(monkeypatch):
     slices = [road(300, 0), road(400, 12), road(300, -8), road(200, 5)]
     normal = drive(CAT, "loaded", slices, DRY, CHART_LIMIT, exit_kmh=0).seconds
-    monkeypatch.setattr(harp.physics, "STEP_M", 0.05)
+    monkeypatch.setattr(harp.physics, "MAX_STEP_M", 0.05)
+    monkeypatch.setattr(harp.physics, "MIN_STEP_M", 0.05)
     assert drive(CAT, "loaded", slices, DRY, CHART_LIMIT, exit_kmh=0).seconds == pytest.approx(normal, rel=0.002)
 
 
@@ -120,6 +121,15 @@ def test_closed_roads_give_the_right_reason(truck, traction, grade, reason):
 
 def test_a_sheer_drop_is_closed():
     assert why_closed(CAT, "empty", [Slice(3, math.inf, 2.5, 50, 0)], DRY)
+
+
+def test_reusing_a_path_equals_driving_it_fresh():
+    slices = [road(60, 4), road(40, -6), road(80, 0, limit=30), road(50, -9), road(70, 2)]
+    path = Path(CAT, "loaded", slices, DRY)
+    for exit_kmh in (math.inf, 25, 10, 0, 40, 5, math.inf):
+        for entry_kmh in (0, 10, 20):
+            assert path.drive(entry_kmh, exit_kmh) == drive(
+                CAT, "loaded", slices, DRY, entry_kmh=entry_kmh, exit_kmh=exit_kmh)
 
 
 # ---------- real map ----------

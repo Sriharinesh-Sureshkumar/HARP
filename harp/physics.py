@@ -11,7 +11,9 @@ from harp.driving import GRAVITY, SAFE
 from harp.turns import bend_radii
 
 MIN_SPEED_M_S = 0.5  # assumed: a road that is only safe below this speed is closed
-STEP_M = 1.0  # the pull changes with speed, so slices are worked out 1 m at a time
+# The pull changes with speed, so slices are worked out in steps of 0.25 to 5 m.
+MIN_STEP_M, MAX_STEP_M = 0.25, 5.0
+STEP_CHANGE = 0.1  # a step may change the speed squared by about 10%
 HEIGHT_ROUNDING_M = 0.03  # map heights are rounded, so allow this much extra rise
 
 
@@ -74,47 +76,85 @@ def why_closed(truck, load, slices, traction, driving=SAFE):
 
 
 def drive(truck, load, slices, traction, driving=SAFE, entry_kmh=0.0, exit_kmh=math.inf):
-    """Drive the slices. Returns None if the truck enters too fast to brake in time.
+    """Drive the slices once. See Path.drive."""
+    return Path(truck, load, slices, traction, driving).drive(entry_kmh, exit_kmh)
 
-    entry_kmh is the speed at the start. exit_kmh is the most allowed at the end:
-    0 means stop there. Call why_closed first.
+
+class Path:
+    """Slices made ready to be driven many times, at different entry and exit speeds.
+
+    Call why_closed first.
     """
-    # Fastest speed allowed in each slice, in m/s.
-    allowed = [min(s.limit_kmh / 3.6, truck.top_speed_kmh / 3.6,
-                   truck.downhill_speed(load, s.grade + s.rolling, driving.retarder_spare) / 3.6,
-                   driving.emergency_speed(truck, traction, s.grade),
-                   driving.turning_speed(truck, traction, s.radius))
-               for s in slices]
 
-    # Backwards: the fastest speed at each point that still lets the truck slow down.
-    ceiling = [0.0] * (len(slices) + 1)
-    ceiling[-1] = min(exit_kmh / 3.6, allowed[-1])
-    for i in range(len(slices) - 1, -1, -1):
-        brake_from = math.sqrt(ceiling[i + 1] ** 2 + 2 * driving.braking_m_s2 * slices[i].length)
-        ceiling[i] = min(brake_from, allowed[i], allowed[i - 1] if i else math.inf)
-    speed = entry_kmh / 3.6
-    if speed > ceiling[0] + 1e-9:
-        return None
+    def __init__(self, truck, load, slices, traction, driving=SAFE):
+        self.truck, self.braking = truck, driving.braking_m_s2
+        self.lengths = [s.length for s in slices]
+        self.grip, self.mass = truck.grip(load, traction), truck.mass_t[load]
+        self.resistance = [truck.slope_force(load, s.grade + s.rolling) for s in slices]
+        # Fastest speed allowed in each slice, in m/s.
+        self.allowed = [min(s.limit_kmh / 3.6, truck.top_speed_kmh / 3.6,
+                            truck.downhill_speed(load, s.grade + s.rolling, driving.retarder_spare) / 3.6,
+                            driving.emergency_speed(truck, traction, s.grade),
+                            driving.turning_speed(truck, traction, s.radius))
+                        for s in slices]
+        self._last = {}  # entry speed -> the last drive from it: (ceiling, speeds, times)
 
-    # Forwards: speed up as much as the spare force allows, staying under the ceiling.
-    grip, mass = truck.grip(load, traction), truck.mass_t[load]
-    seconds, speeds = 0.0, [speed]
-    for i, s in enumerate(slices):
-        resistance = truck.slope_force(load, s.grade + s.rolling)
+    def drive(self, entry_kmh=0.0, exit_kmh=math.inf):
+        """Returns None if the truck enters too fast to brake in time.
 
-        def gain(v):
-            """Acceleration in m/s2 at speed v."""
-            return GRAVITY * (min(truck.pull(v * 3.6), grip) - resistance) / mass
+        entry_kmh is the speed at the start. exit_kmh is the most allowed at the end:
+        0 means stop there.
+        """
+        ceiling = self._ceiling(exit_kmh / 3.6)
+        speed = entry_kmh / 3.6
+        if speed > ceiling[0] + 1e-9:
+            return None
+        # Two drives from the same entry speed are the same until their ceilings differ,
+        # so carry on from there instead of from the start.
+        i, speeds, times = 0, [speed], [0.0]
+        if entry_kmh in self._last:
+            old, old_speeds, old_times = self._last[entry_kmh]
+            while i < len(self.lengths) and old[i + 1] == ceiling[i + 1]:
+                i += 1
+            speeds, times = old_speeds[:i + 1], old_times[:i + 1]
+        for n in range(i, len(self.lengths)):
+            seconds, speed = self._slice(n, speeds[-1], ceiling[n + 1])
+            speeds.append(speed)
+            times.append(times[-1] + seconds)
+        self._last[entry_kmh] = ceiling, speeds, times
+        return Drive(times[-1], speeds[-1] * 3.6, tuple(v * 3.6 for v in speeds))
 
-        steps = max(2, math.ceil(s.length / STEP_M))
-        step = s.length / steps
-        for n in range(1, steps + 1):
-            left = s.length - n * step
-            top = min(allowed[i], math.sqrt(ceiling[i + 1] ** 2 + 2 * driving.braking_m_s2 * left))
+    def _ceiling(self, exit_speed):
+        """The fastest speed at each point that still lets the truck slow down in time."""
+        allowed = self.allowed
+        ceiling = [0.0] * len(allowed) + [min(exit_speed, allowed[-1])]
+        for i in range(len(allowed) - 1, -1, -1):
+            brake_from = math.sqrt(ceiling[i + 1] ** 2 + 2 * self.braking * self.lengths[i])
+            ceiling[i] = min(brake_from, allowed[i], allowed[i - 1] if i else math.inf)
+        return ceiling
+
+    def _gain(self, i, speed):
+        """Acceleration in m/s2 in slice i."""
+        return GRAVITY * (min(self.truck.pull(speed * 3.6), self.grip) - self.resistance[i]) / self.mass
+
+    def _slice(self, i, speed, end):
+        """Drive slice i, leaving at 'end' or slower. Returns (seconds, speed at its end)."""
+        left, allowed, braking, seconds = self.lengths[i], self.allowed[i], self.braking, 0.0
+        while left > 1e-9:
+            gain = self._gain(i, speed)
+            if gain >= 0 and speed >= min(allowed, math.sqrt(end ** 2 + 2 * braking * left)) - 1e-9:
+                # At the limit with power to spare: hold the speed, then brake. No steps needed.
+                brake_m = max(0.0, (speed ** 2 - end ** 2) / (2 * braking))
+                seconds += max(0.0, left - brake_m) / speed + max(0.0, speed - end) / braking
+                return seconds, min(speed, end)
+            # Small steps while the speed changes quickly, longer ones when it is steady.
+            step = STEP_CHANGE * speed ** 2 / (2 * abs(gain)) if gain else MAX_STEP_M
+            step = min(max(step, MIN_STEP_M), MAX_STEP_M, left)
+            left -= step
+            top = min(allowed, math.sqrt(end ** 2 + 2 * braking * left))
             # v^2 = u^2 + 2as, using the acceleration at the speed half way through.
-            middle = math.sqrt(max(0.0, speed ** 2 + gain(speed) * step))
-            new = min(top, math.sqrt(max(0.0, speed ** 2 + 2 * gain(middle) * step)))
+            middle = math.sqrt(max(0.0, speed ** 2 + gain * step))
+            new = min(top, math.sqrt(max(0.0, speed ** 2 + 2 * self._gain(i, middle) * step)))
             seconds += 2 * step / (speed + new)
             speed = new
-        speeds.append(speed)
-    return Drive(seconds, speed * 3.6, tuple(v * 3.6 for v in speeds))
+        return seconds, speed

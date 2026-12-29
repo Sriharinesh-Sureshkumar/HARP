@@ -483,3 +483,64 @@ Ultra safe takes 53% longer than safe. Safe results replace the times in task 5.
 - https://open.library.ubc.ca/media/download/pdf/52383/1.0102562/1
 - https://stacks.cdc.gov/view/cdc/8915/cdc_8915_DS1.pdf
 - https://www.resources.nsw.gov.au/sites/default/files/documents/sa06-13-braking-standards-for-trucks.pdf
+
+---
+
+## 2026-12-29: Task 8, shortest and fastest routes
+
+**Owner's decisions:** the safe and ultra-safe limits from task 7 are approved. Route
+search uses safe driving as normal.
+
+**What was built:** `harp/search.py`.
+- **Shortest:** Dijkstra's algorithm, where a road costs its length.
+- **Fastest:** Dijkstra's algorithm on (junction, last road, speed) instead of junctions
+  alone, because the time on a road depends on the speed the truck enters it with.
+  Speeds are rounded down to a step. The final route is then driven again with nothing
+  rounded, so the time shown is exact for the model.
+- The truck starts from rest, stops at the end, and may not turn round and go straight
+  back along the road it just used. When there is no route, HARP says why.
+
+**Check:** on random 9-junction networks, the shortest route always equalled the best of
+every possible route. The fastest route was compared the same way, on 100 networks with
+the truck loaded and empty (200 trips):
+
+| Speed step | Trips where the best route was missed | Worst miss | Time for all 200 |
+|---|---|---|---|
+| 20 km/h | 18 | 4.67% | 24 s |
+| 10 km/h | 15 | 3.27% | 62 s |
+| 5 km/h | 2 | 1.01% | 166 s |
+| 2.5 km/h | 1 | 0.02% | 488 s |
+
+On Bingham, 10, 5 and 2.5 km/h gave the same total time for all 12 one-way trips,
+taking 8, 25 and 99 s to compute.
+
+**Speed step:** 5 km/h is used for now and recommended. The owner has not decided yet.
+
+**Result on Bingham (safe):** the fastest route is the shortest route on 10 of 12 one-way
+trips. Only the east shovel and waste dump trips differ:
+
+| Trip | Shortest | Fastest | Difference |
+|---|---|---|---|
+| Loaded, shovel to dump | 15.49 km, 50.65 min | 15.73 km, 49.12 min | -3.0% |
+| Empty, dump to shovel | 15.48 km, 23.39 min | 15.73 km, 22.77 min | -2.7% |
+
+**Problem found:** this saving is not reliable. The faster route has 9 sharp turns at
+junctions (over 60 degrees), the shorter one has 5, and HARP does not slow down for
+corners. With a trial speed limit at those turns:
+
+| Limit at sharp turns | Loaded | Empty |
+|---|---|---|
+| None | -3.0% | -2.7% |
+| 25 km/h | -1.8% | -1.1% |
+| 15 km/h | -1.1% | +0.4% |
+| 10 km/h | -0.5% | +1.7% |
+
+So the saving shrinks, and the empty one can disappear. Bends within a road were not
+tested.
+
+**Files:** added `harp/search.py` and `tests/test_search.py`.
+
+**Commands and results:** `python -m pytest -q`: 128 passed, 1 expected failure (road 2),
+in 49 s. The tests use 10 random networks to keep them quick.
+
+**Open questions:** the speed step, and whether to add corner speed limits before A*.

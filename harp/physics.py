@@ -124,6 +124,11 @@ class Path:
         self._last[entry_kmh] = ceiling, speeds, times
         return Drive(times[-1], speeds[-1] * 3.6, tuple(v * 3.6 for v in speeds))
 
+    @property
+    def top_entry_kmh(self):
+        """The fastest speed the truck may enter with."""
+        return self._ceiling(math.inf)[0] * 3.6
+
     def _ceiling(self, exit_speed):
         """The fastest speed at each point that still lets the truck slow down in time."""
         allowed = self.allowed

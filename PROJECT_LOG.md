@@ -673,3 +673,47 @@ in about 12 s, down from about 50 s.
 
 **Known limit:** these times are from one computer. The website's free server will probably
 be slower, and has not been measured.
+
+---
+
+## 2026-12-29: Task 11, A*
+
+**What was built:** `Trip.fastest` can now search three ways, chosen with `guess`:
+- `"none"`: plain Dijkstra.
+- `"straight"`: A* with the straight-line distance to the end at the top allowed speed.
+  This was the original plan.
+- `"roads"`: A* with a stronger guess. First, the least time each road could ever take is
+  worked out: entered as fast as allowed, never slowing at its end, and ignoring bends
+  near its ends because they depend on the next road. Then Dijkstra runs backwards from
+  the destination over those times. This gives a least time to go from every junction.
+
+Both guesses are never too high, so A* still finds the same best time as Dijkstra.
+
+**Check:** on 1,200 random trips, and all 12 on Bingham, both versions gave the same route
+time as Dijkstra, with no differences.
+
+**Measured on the 12 one-way Bingham trips (owner's computer):**
+
+| Search | States looked at | Nothing saved | Road answers saved |
+|---|---|---|---|
+| Dijkstra | 19,211 | 5.6 s | 1.5 to 1.6 s |
+| A*, straight line | 17,540 (-9%) | 5.6 s | 1.6 s |
+| A*, roads | 5,083 (-74%) | 3.7 s | 1.2 s |
+
+The times include about 0.4 s to open the map. With A* on roads and saved answers, single
+trips took 0.02 to 0.17 s. The Dijkstra time is lower than the 7.4 s in task 10 because
+the computer was quicker in this run. Only times in the same table should be compared.
+
+**Why the straight line hardly helps:** mine roads wind, and a loaded truck climbs far
+below 50 km/h, so that guess is much too low to steer the search.
+
+**Choice:** `"roads"` is the default for now, and recommended. The other two are kept so
+the answers can be checked. The owner has not confirmed this yet.
+
+**Problem found and fixed:** the least times were worked out again on every start. They are
+now saved with the road answers.
+
+**Files:** added `tests/test_astar.py`. Changed `harp/search.py`, `harp/physics.py` and
+`harp/saved.py`.
+
+**Commands and results:** `python -m pytest -q`: 178 passed, 1 expected failure (road 2).

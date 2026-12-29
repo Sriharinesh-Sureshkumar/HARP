@@ -27,7 +27,10 @@ def _code():
 
 
 class SavedAnswers:
-    """road fingerprint -> {"entry speed, step, corner speed": [[exit speed, seconds], ...]}"""
+    """road fingerprint -> {"entry speed, step, corner speed": [[exit speed, seconds], ...]}
+
+    "least" holds the least time the road can take, used by the A* guess.
+    """
 
     def __init__(self, folder, *settings):
         self.file = FilePath(folder) / f"{fingerprint(_code(), *settings)}.json"

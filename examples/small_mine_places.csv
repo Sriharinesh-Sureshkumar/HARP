@@ -1,0 +1,4 @@
+place,kind,x,y,note
+shovel 1,shovel,0,0,Made-up example
+crusher,crusher,520,5,Placed on the closest road point
+waste dump,dump,480,-80,Made-up example

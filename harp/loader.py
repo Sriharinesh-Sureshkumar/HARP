@@ -1,0 +1,259 @@
+"""Read a mine map from a HARP file (.json) or from spreadsheet files (.csv).
+
+A file with mistakes is refused with a MapError that lists all of them.
+"""
+
+import csv
+import json
+import math
+from importlib.resources import files
+from pathlib import Path
+
+from harp.network import JOIN_M, MapError, Network, Place, Road
+
+PLACE_KINDS = ("shovel", "crusher", "dump", "parking", "other")
+MAX_HEIGHT_GAP_M = 1.0  # roads that meet may differ in height by this much
+
+DATA = files("harp").joinpath("data")
+SURFACES = {s["id"] for s in json.loads(
+    DATA.joinpath("surfaces.json").read_text(encoding="utf-8"))["rolling_resistance"]["surfaces"]}
+
+
+def load_bingham():
+    return read_harp(json.loads(DATA.joinpath("bingham.json").read_text(encoding="utf-8")))
+
+
+def load_map(path, places=None):
+    """Load a .json map, or a .csv file of roads with an optional .csv file of places."""
+    path = Path(path)
+    kind = path.suffix.lower()
+    if kind == ".csv":
+        return read_csv(path, places)
+    if kind != ".json":
+        raise MapError([f"'{path.name}' is not a .json or .csv file."])
+    if places:
+        raise MapError(["A .json map already holds its places. A places file only goes with a .csv map."])
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        raise MapError([f"'{path.name}' is not valid JSON: {error}"]) from None
+    return read_harp(data)
+
+
+def number(value):
+    """The value as a normal number, or None. Rejects blanks, text, NaN and infinity."""
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def check_units(points, problems):
+    """Latitude and longitude typed in place of metres would shrink the mine to nothing."""
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    width = max(max(xs) - min(xs), max(ys) - min(ys)) if points else 0
+    if 0 < width < 2:
+        problems.append("The whole map is under 2 m wide. x and y must be in metres, not degrees.")
+
+
+# ---------- HARP file ----------
+
+def read_harp(data):
+    problems, junctions, roads, places = [], {}, {}, {}
+    if not isinstance(data, dict) or not isinstance(data.get("junctions"), dict) or not isinstance(data.get("roads"), list):
+        raise MapError(["A HARP file needs 'junctions' and 'roads'."])
+
+    for id, j in data["junctions"].items():
+        values = [number(j.get(k)) for k in ("x", "y", "height")] if isinstance(j, dict) else [None]
+        if None in values:
+            problems.append(f"Junction '{id}' needs a number for x, y and height.")
+        else:
+            junctions[id] = tuple(values)
+
+    for position, r in enumerate(data["roads"], 1):
+        if not isinstance(r, dict):
+            problems.append(f"Road number {position} is not written correctly.")
+            continue
+        id = str(r.get("id", position))
+        rows = r.get("points")
+        rows = rows if isinstance(rows, list) else []
+        points = [tuple(number(v) for v in p[:3]) if isinstance(p, list) and len(p) >= 3 else (None,) for p in rows]
+        road = Road(id, str(r.get("from")), str(r.get("to")), points, r.get("one_way", False),
+                    str(r.get("surface", "B")), r.get("blocked") or None, r.get("name"))
+        found = []
+        if id in roads:
+            found.append("is listed twice")
+        if any(None in p for p in points):
+            found.append("has a point without a number for x, y or height")
+        elif len(points) < 2 or road.length == 0:
+            found.append("needs at least two different points")
+        if not isinstance(road.one_way, bool):
+            found.append("needs true or false for one_way")
+        if road.surface not in SURFACES:
+            found.append(f"has unknown surface '{road.surface}' (use {', '.join(sorted(SURFACES))})")
+        for junction in (road.start, road.end):
+            if junction not in data["junctions"]:
+                found.append(f"uses junction '{junction}', which does not exist")
+        if not found and road.start in junctions and road.end in junctions:
+            for junction, point in ((road.start, points[0]), (road.end, points[-1])):
+                x, y, height = junctions[junction]
+                if math.dist((x, y), point[:2]) > JOIN_M:
+                    found.append(f"does not reach junction '{junction}'")
+                # A blocked road is never driven, so its height is allowed to differ.
+                elif not road.blocked and abs(height - point[2]) > MAX_HEIGHT_GAP_M:
+                    found.append(f"meets junction '{junction}' at a different height")
+        problems += [f"Road '{id}' {f}." for f in found]
+        roads[id] = road
+
+    listed = data.get("places", [])
+    if not isinstance(listed, list) or not all(isinstance(p, dict) for p in listed):
+        problems.append("'places' must be a list, with each place in curly brackets.")
+        listed = []
+    for p in listed:
+        place = Place(str(p.get("id")), p.get("kind"), str(p.get("junction")), p.get("note", ""))
+        if place.id in places:
+            problems.append(f"There are two places called '{place.id}'.")
+        if place.kind not in PLACE_KINDS:
+            problems.append(f"Place '{place.id}' has unknown kind '{place.kind}' (use {', '.join(PLACE_KINDS)}).")
+        if place.junction not in data["junctions"]:
+            problems.append(f"Place '{place.id}' uses junction '{place.junction}', which does not exist.")
+        places[place.id] = place
+
+    if not roads:
+        problems.append("The map has no roads.")
+    if not problems:
+        check_units([p for r in roads.values() for p in r.points], problems)
+    if problems:
+        raise MapError(problems)
+    return Network(str(data.get("name", "Unnamed map")), junctions, roads, places)
+
+
+# ---------- CSV files ----------
+
+def read_rows(path, needed):
+    path = Path(path)
+    # utf-8-sig also accepts the invisible mark Excel puts at the start of a file.
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as file:
+            reader = csv.DictReader(file)
+            names = [(n or "").strip().lower() for n in reader.fieldnames or []]
+            missing = [n for n in needed if n not in names]
+            if missing:
+                raise MapError([f"'{path.name}' is missing the column: {', '.join(missing)}."])
+            reader.fieldnames = names
+            rows = []
+            for row in reader:
+                clean = {k: (v or "").strip() for k, v in row.items() if isinstance(k, str) and not isinstance(v, list)}
+                if any(clean.values()):
+                    rows.append((f"{path.name} line {reader.line_num}", clean))
+            return rows
+    except UnicodeDecodeError:
+        raise MapError([f"'{path.name}' is not saved as UTF-8. In Excel, save it as 'CSV UTF-8'."]) from None
+
+
+def read_csv(roads_path, places_path=None):
+    """One row per road point. Roads join wherever they share a point."""
+    problems, drawn, every_point = [], {}, []
+    for where, row in read_rows(roads_path, ("road", "x", "y", "height")):
+        point = tuple(number(row[k]) for k in ("x", "y", "height"))
+        if not row["road"]:
+            problems.append(f"{where}: the road name is empty.")
+            continue
+        if None in point:
+            problems.append(f"{where}: x, y and height must all be numbers.")
+            continue
+        every_point.append(point)
+        road = drawn.setdefault(row["road"], {"points": [], "one_way": "", "surface": "", "blocked": ""})
+        for key in ("one_way", "surface", "blocked"):
+            value = row.get(key, "")
+            if value and road[key] and value != road[key]:
+                problems.append(f"{where}: road '{row['road']}' has two different values for {key}.")
+            road[key] = road[key] or value
+        if not road["points"] or math.dist(road["points"][-1][:2], point[:2]) > JOIN_M:
+            road["points"].append(point)
+
+    # Checked first, because degrees would also make every road look too short.
+    wrong_units = []
+    check_units(every_point, wrong_units)
+    if wrong_units:
+        raise MapError(problems + wrong_units)
+    for id, road in drawn.items():
+        if len(road["points"]) < 2:
+            problems.append(f"Road '{id}' needs at least two different points.")
+        if road["one_way"].lower() not in ("", "yes", "no"):
+            problems.append(f"Road '{id}': one_way must be yes or no.")
+        road["surface"] = road["surface"].upper() or "B"
+        if road["surface"] not in SURFACES:
+            problems.append(f"Road '{id}' has unknown surface '{road['surface']}' (use {', '.join(sorted(SURFACES))}).")
+    if not drawn and not problems:
+        problems.append("The map has no roads.")
+    if problems:
+        raise MapError(problems)
+
+    network = join_roads(Path(roads_path).stem, drawn)
+    for where, row in read_rows(places_path, ("place", "kind", "x", "y")) if places_path else []:
+        x, y, kind = number(row["x"]), number(row["y"]), row["kind"].lower()
+        if not row["place"] or x is None or y is None:
+            problems.append(f"{where}: a place needs a name and numbers for x and y.")
+        elif kind not in PLACE_KINDS:
+            problems.append(f"{where}: unknown kind '{row['kind']}' (use {', '.join(PLACE_KINDS)}).")
+        else:
+            try:
+                network.add_place(row["place"], kind, x, y, row.get("note", ""))
+            except MapError as error:
+                problems += [f"{where}: {p}" for p in error.problems]
+    if problems:
+        raise MapError(problems)
+    return network
+
+
+def join_roads(name, drawn):
+    """Find the shared points, make them junctions, and split the roads there."""
+    groups, cells = [], {}  # points at the same spot; which groups are in each small square
+    for id, road in drawn.items():
+        last = len(road["points"]) - 1
+        road["group"] = []
+        for i, point in enumerate(road["points"]):
+            cx, cy = math.floor(point[0] / JOIN_M), math.floor(point[1] / JOIN_M)
+            near = (g for dx in (-1, 0, 1) for dy in (-1, 0, 1) for g in cells.get((cx + dx, cy + dy), ()))
+            group = next((g for g in near if math.dist(groups[g]["point"][:2], point[:2]) <= JOIN_M), None)
+            if group is None:
+                group = len(groups)
+                groups.append({"point": point, "uses": 0, "end": False, "low": point[2], "high": point[2], "roads": []})
+                cells.setdefault((cx, cy), []).append(group)
+            g = groups[group]
+            g["uses"] += 1
+            g["end"] = g["end"] or i in (0, last)
+            g["low"], g["high"] = min(g["low"], point[2]), max(g["high"], point[2])
+            if id not in g["roads"]:
+                g["roads"].append(id)
+            road["group"].append(group)
+
+    problems, junctions = [], {}
+    for number_, g in enumerate(groups):
+        if not g["end"] and g["uses"] < 2:
+            continue
+        if g["high"] - g["low"] > MAX_HEIGHT_GAP_M:
+            # Two roads passing at different heights is a bridge, so they do not join.
+            if g["end"]:
+                problems.append(f"Roads {', '.join(g['roads'])} meet at x={g['point'][0]:g}, y={g['point'][1]:g} "
+                                f"but their heights differ by {g['high'] - g['low']:.1f} m.")
+            continue
+        junctions[number_] = f"j{len(junctions) + 1}"
+    if problems:
+        raise MapError(problems)
+
+    roads = {}
+    for id, road in drawn.items():
+        cuts = [i for i, g in enumerate(road["group"]) if g in junctions]
+        for part, (a, b) in enumerate(zip(cuts, cuts[1:]), 1):
+            points = [groups[road["group"][a]]["point"], *road["points"][a + 1:b], groups[road["group"][b]]["point"]]
+            new = id if len(cuts) == 2 else f"{id}.{part}"
+            while new in roads or (new != id and new in drawn):
+                new += "'"
+            roads[new] = Road(new, junctions[road["group"][a]], junctions[road["group"][b]], points,
+                              road["one_way"].lower() == "yes", road["surface"], road["blocked"] or None, id)
+    return Network(name, {j: groups[g]["point"] for g, j in junctions.items()}, roads, {})

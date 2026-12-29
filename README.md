@@ -11,6 +11,11 @@ performance data.
 HARP is a student project. It has not been validated by a mine and must not be
 used for real operating or safety decisions.
 
+## Use your own map
+
+HARP reads maps from a spreadsheet (CSV) or its own JSON format, and explains what
+is wrong with a map it cannot use. See [examples/README.md](examples/README.md).
+
 ## Development
 
 ```powershell

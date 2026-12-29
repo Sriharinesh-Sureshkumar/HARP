@@ -228,3 +228,57 @@ and the largest change is 39 m. Survey heights are kept in the file.
   firm dry earth are about 35%, both empty and loaded, and 25 to 29% when wet. That is
   what it could physically climb, not a safe working limit. To be decided in task 4.
 - Surface, speed limits and exact shovel positions remain assumptions.
+
+---
+
+## 2026-12-29: Task 4, map loader and checker
+
+**Approved by the owner:** the Cat 777 data (task 2), the Bingham Canyon map (task 3)
+and a changed order. HARP must work on any map and any positions, so this task was
+added before the physics, and every later task moves down by one.
+
+**Ways to give a map, options:** (A) HARP file or CSV, (B) draw on screen, (C) DXF
+drawing, (D) pick any place on Earth, (E) photo.
+**Choice:** A now and B with the editor, both in stage 1. C waits for a real mine file
+to test with. D has weak height data in many places and E has no heights, so both are
+skipped for now.
+
+**Done:**
+- `harp/network.py`: the map in memory. A place can go anywhere on an open road, which
+  is split there. Impossible trips come with a reason.
+- `harp/loader.py`: reads HARP and CSV files. Broken files are refused with a list of
+  the problems found.
+- `harp/checker.py`: warns about steep roads, points far apart, roads that nearly
+  meet, and trips that cannot be made. Run with `python -m harp.checker`.
+- `examples/`: a made-up mine and a guide to the CSV format.
+
+**Design choices to review:**
+- In a CSV file, roads join where both have a row at the same x and y (within 0.5 m).
+  If the heights differ by more than 1 m, two roads passing through are treated as a
+  bridge, and a road ending there is an error.
+- Errors stop a map from loading. Warnings do not.
+- Warning limits are assumed: gradient above 15%, points over 100 m apart, and dead
+  ends within 10 m of another road.
+
+**Trying many positions on Bingham (distance only):**
+- 3,000 random trips over 1 km apart: 20% have no legal route. One-way roads are
+  probably the main cause.
+- Of the possible trips, 31% have a clearly different second route (at least 20% new
+  road) no more than 10% longer, and 58% no more than 25% longer. For the chosen
+  shovel, crusher and dump positions it is 33% and 67%, so they are typical.
+
+**Tests:** 20 random maps compared with a separate simple method, 200 random places on
+Bingham, and 3,000 randomly damaged files, none of which may crash the loader.
+
+**Commands and results:**
+- `python -m pytest -q`: 73 passed.
+- One run on a generated map of 16,138 roads: loaded in 0.85 s, checked in 0.97 s.
+- GitHub ran the tests for the first time on the task 3 commit, and they passed.
+
+**Problems and fixes, found by testing:**
+- A huge whole number crashed the loader. It is now reported as not a number.
+- Maps in degrees got a confusing message, and one bad row could wrongly blame
+  degrees. Both fixed.
+
+**Known limit:** two roads that cross on the drawing without a shared point are not
+noticed.

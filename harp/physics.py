@@ -5,9 +5,10 @@ truck, the retarder and the speed limit allow, and brakes in time for what is ah
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from harp.driving import GRAVITY, SAFE
+from harp.turns import bend_radii
 
 MIN_SPEED_M_S = 0.5  # assumed: a road that is only safe below this speed is closed
 STEP_M = 1.0  # the pull changes with speed, so slices are worked out 1 m at a time
@@ -21,6 +22,7 @@ class Slice:
     rolling: float  # rolling resistance, percent of weight
     limit_kmh: float
     flat_length: float  # metres on the map, used to forgive height rounding
+    radius: float = math.inf  # of the sharpest bend in it
 
 
 @dataclass(frozen=True)
@@ -30,17 +32,27 @@ class Drive:
     speeds_kmh: tuple  # at the start of each slice, plus the end of the last
 
 
-def road_slices(network, road, forward=True):
+def road_points(road, forward=True):
+    """The road's points in driving order, without repeats."""
     points = road.points if forward else road.points[::-1]
+    return [p for i, p in enumerate(points) if i == 0 or p != points[i - 1]]
+
+
+def add_bends(slices, points):
+    """The same slices with their bends, measured along the whole path."""
+    radii = bend_radii(points)
+    return [replace(s, radius=min(radii[i], radii[i + 1])) for i, s in enumerate(slices)]
+
+
+def road_slices(network, road, forward=True):
+    points = road_points(road, forward)
     limit = road.speed_limit_kmh or network.speed_limit_kmh
     result = []
     for a, b in zip(points, points[1:]):
         flat, rise = math.dist(a[:2], b[:2]), b[2] - a[2]
-        if flat == 0 and rise == 0:
-            continue
         grade = rise / flat * 100 if flat else math.copysign(math.inf, rise)
         result.append(Slice(math.dist(a, b), grade, network.rolling_percent[road.surface], limit, flat))
-    return result
+    return add_bends(result, points)
 
 
 def why_closed(truck, load, slices, traction, driving=SAFE):
@@ -70,7 +82,8 @@ def drive(truck, load, slices, traction, driving=SAFE, entry_kmh=0.0, exit_kmh=m
     # Fastest speed allowed in each slice, in m/s.
     allowed = [min(s.limit_kmh / 3.6, truck.top_speed_kmh / 3.6,
                    truck.downhill_speed(load, s.grade + s.rolling, driving.retarder_spare) / 3.6,
-                   driving.emergency_speed(truck, traction, s.grade))
+                   driving.emergency_speed(truck, traction, s.grade),
+                   driving.turning_speed(truck, traction, s.radius))
                for s in slices]
 
     # Backwards: the fastest speed at each point that still lets the truck slow down.

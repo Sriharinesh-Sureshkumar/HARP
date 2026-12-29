@@ -94,6 +94,10 @@
     "note": "Assumed, not from Caterpillar. Change them to suit the machine and the mine.",
     "max_grade_percent": 12
   },
+  "turning": {
+    "note": "Turning Diameter - Front, 25.3 m, on the 777 specification sheet.",
+    "radius_m": 12.65
+  },
   "service_brakes": {
     "note": "Typical values for large haul trucks, not measured on a Cat 777. The lag is for a truck of about 180 t.",
     "source": {

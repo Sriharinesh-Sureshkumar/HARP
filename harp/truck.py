@@ -18,6 +18,7 @@ class Truck:
     rimpull: tuple  # (km/h, tonnes-force) points, speed rising
     retarder: tuple  # (km/h, tonnes-force) for each gear, speed rising
     max_grade_percent: float  # safe working limit
+    turning_radius_m: float  # the tightest turn it can make
     brake_lag_s: float  # time for the service brakes to build up pressure
     brake_friction: float  # what the service brakes achieve, as a part of the weight
 
@@ -66,6 +67,7 @@ def load_truck(path=None):
         rimpull=tuple((p["speed_kmh"], p["rimpull_tf"]) for p in data["rimpull"]["points"]),
         retarder=tuple((g["max_speed_kmh"], g["force_tf"]) for g in data["retarder"]["gears"]),
         max_grade_percent=data["working_limits"]["max_grade_percent"],
+        turning_radius_m=data["turning"]["radius_m"],
         brake_lag_s=data["service_brakes"]["lag_s"],
         brake_friction=data["service_brakes"]["friction"],
     )

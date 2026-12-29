@@ -78,8 +78,8 @@ def test_matches_trying_every_route(seed):
             continue
         assert trip.shortest("00", "22").metres == pytest.approx(min(r.metres for r in routes))
         # Rounding speeds down can pick a slightly slower route. 100 networks were measured
-        # once: 2 of 200 trips were not the best, the worst by 1.01%. See PROJECT_LOG.md, task 8.
-        assert trip.fastest("00", "22").seconds <= min(r.seconds for r in routes) * 1.01
+        # once: 1 of 200 trips was not the best, by 0.08%. See PROJECT_LOG.md, task 9.
+        assert trip.fastest("00", "22").seconds <= min(r.seconds for r in routes) * 1.005
 
 
 def test_one_way_roads_are_obeyed():

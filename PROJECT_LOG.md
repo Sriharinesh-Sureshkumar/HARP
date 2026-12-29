@@ -544,3 +544,73 @@ tested.
 in 49 s. The tests use 10 random networks to keep them quick.
 
 **Open questions:** the speed step, and whether to add corner speed limits before A*.
+
+---
+
+## 2026-12-29: Task 9, turning speed limits
+
+**Owner's decision:** add turning safety limits now, before A*. The other options were
+after A*, or not at all.
+
+**The rule:** V^2 = 127 x R x (e + f), from section 2.6 of Tannant and Regensburg 2001.
+V is speed in km/h, R the bend radius in metres, e the tilt of the road and f the side
+grip used.
+
+| Value | Safe (normal) | Ultra safe | Source |
+|---|---|---|---|
+| Side grip used | 0.21 | 0.21 | Kaufman and Ault 1977, for 20 mph and less |
+| Road tilt in bends | 0 (flat) | 4% the wrong way | Assumed. 4% is the normal cross slope in an example in Kaufman and Ault |
+| Tightest turn | 12.65 m | 12.65 m | Cat 777 sheet, front turning diameter 25.3 m |
+
+On a slippery road the side grip falls in step with the tyre grip (assumed).
+
+| Bend radius | Safe | Ultra safe |
+|---|---|---|
+| 12.65 m or sharper | 18 km/h | 17 km/h |
+| 30 m | 28 km/h | 26 km/h |
+| 50 m | 37 km/h | 33 km/h |
+| 100 m | no effect below 50 km/h | 47 km/h |
+
+**How bends are measured:** the circle through three spots: 15 m before a point, the point,
+and 15 m after it (15 m is assumed). It covers bends inside roads as well as corners at
+junctions. About 17% of the measured points on Bingham need less than 50 km/h.
+
+**Problem found and fixed:** the first version only limited speed at the junction itself.
+A random network then gave a route 2.7% slower than the best. The search now uses
+(last road, this road, speed), so each road is driven with the corners at both ends.
+
+**Check against every possible route, repeated on 200 trips with turning limits:**
+
+| Speed step | Best route missed | Worst miss | Time for all 200 |
+|---|---|---|---|
+| 10 km/h | 2 | 3.06% | 55 s |
+| 5 km/h | 1 | 0.08% | 137 s |
+
+**Results on Bingham (safe):** turning limits add 2.7% to the total time of the 12 one-way
+trips on the fastest routes (289.3 to 297.0 min). The same 10 of 12 trips have one route
+that is both shortest and fastest. For the other two:
+
+| Trip | Shortest | Fastest | Saving | Saving in task 8 |
+|---|---|---|---|---|
+| Loaded, east shovel to dump | 51.76 min | 51.04 min | 1.4% | 3.0% |
+| Empty, dump to east shovel | 24.43 min | 24.25 min | 0.7% | 2.7% |
+
+These replace the task 8 savings. With ultra-safe driving they are 3.8% and 3.3%.
+
+**How sensitive this is:** side grip of 0.15 or 0.27, a tilt of 4% either way, or a look
+distance of 10 to 30 m changes the total by at most 1.4%. The same two routes stay
+faster in every case, by 0.2% to 1.7%.
+
+**Files:** added `harp/turns.py` and `tests/test_turns.py`. Changed `harp/driving.py`,
+`harp/physics.py`, `harp/search.py`, `harp/truck.py`, `harp/data/cat_777.json` and
+`tests/test_search.py`.
+
+**Commands and results:** `python -m pytest -q`: 136 passed, 1 expected failure (road 2).
+
+**Known limits:**
+- Bends come from map centre lines, not a survey, so one bend can be wrong by a lot.
+- Sight distance round a bend, giving way at junctions and tipping over are not modelled.
+- Planning the 12 trips now takes 47 s instead of 24 s on the owner's computer. This needs
+  work before the website.
+
+**Open question:** the speed step. 5 km/h is still used and recommended.

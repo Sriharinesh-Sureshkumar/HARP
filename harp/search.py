@@ -3,16 +3,18 @@
 Shortest: Dijkstra's algorithm on junctions, where a road costs its length.
 
 Fastest: the time on a road depends on the speed the truck enters it with, so a
-junction alone is not enough. The search runs on (last road, speed) pairs instead.
+junction alone is not enough. The search runs on (last road, this road, speed) instead.
+Knowing both roads also gives the corner between them, which has its own speed limit.
 Speeds are rounded DOWN to a step, so a route never uses speed the truck lacks.
 """
 
 import heapq
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from harp.driving import SAFE
-from harp.physics import drive, road_slices, why_closed
+from harp.physics import add_bends, drive, road_points, road_slices, why_closed
+from harp.turns import bend_radii
 
 SPEED_STEP_KMH = 5
 
@@ -42,7 +44,9 @@ class Trip:
         self.exits = {}  # junction -> [(leg, junction at the other end)]
         self.slices = {}  # leg -> its slices
         self.closed = {}  # leg -> why this truck may not use it
-        self._drives = {}
+        self.points = {}  # leg -> its points in driving order
+        self.ends = {}  # leg -> junction at its far end
+        self._drives, self._corners = {}, {}
         for road in network.roads.values():
             if road.blocked:
                 continue
@@ -57,6 +61,8 @@ class Trip:
                     continue
                 a, b = (road.start, road.end) if forward else (road.end, road.start)
                 self.slices[leg] = slices
+                self.points[leg] = road_points(road, forward)
+                self.ends[leg] = b
                 self.exits.setdefault(a, []).append((leg, b))
 
     def shortest(self, start, end):
@@ -85,57 +91,94 @@ class Trip:
         """The truck starts from rest and stops at the end."""
         if start == end:
             return self.route([])
-        # A state is (junction, last leg, speed). It starts with no last leg, standing still.
-        first = (start, None, 0.0)
-        best, came_from, queue, count = {first: 0.0}, {}, [(0.0, 0, first)], 0
+        # A state is (last leg, leg to drive now, speed at its start). The last leg is
+        # needed for the corner between them, and to forbid turning back.
+        best, came_from, queue, count = {}, {}, [], 0
+
+        def reach(state, seconds, before):
+            nonlocal count
+            if seconds < best.get(state, math.inf):
+                best[state], came_from[state] = seconds, before
+                count += 1  # breaks ties, so states are never compared
+                heapq.heappush(queue, (seconds, count, state))
+
+        for leg, _ in self.exits.get(start, []):
+            reach((None, leg, 0.0), 0.0, None)
         while queue:
             seconds, _, state = heapq.heappop(queue)
-            junction, last, speed = state
+            last, leg, speed = state
             if seconds > best[state]:
                 continue
-            if junction == end and speed == 0:
+            if leg is None:  # arrived and stopped
                 legs = []
-                while state != first:
+                while state := came_from[state]:
                     legs.append(state[1])
-                    state = came_from[state]
                 return self.route(legs[::-1])
-            for leg, other in self.exits.get(junction, []):
-                if last and leg.road == last.road and leg.forward != last.forward:
+            junction = self.ends[leg]
+            for following, _ in self.exits.get(junction, []):
+                if following.road == leg.road and following.forward != leg.forward:
                     continue  # no U-turns in the road
-                for exit_kmh, time in self.ways_to_drive(leg, speed, step_kmh):
-                    after = (other, leg, exit_kmh)
-                    if seconds + time < best.get(after, math.inf):
-                        best[after] = seconds + time
-                        came_from[after] = state
-                        count += 1  # breaks ties, so states are never compared
-                        heapq.heappush(queue, (seconds + time, count, after))
+                for exit_kmh, time in self.ways_to_drive(last, leg, following, speed, step_kmh):
+                    reach((leg, following, exit_kmh), seconds + time, state)
+            if junction == end:
+                for exit_kmh, time in self.ways_to_drive(last, leg, None, speed, step_kmh):
+                    if exit_kmh == 0:
+                        reach((leg, None, 0.0), seconds + time, state)
         raise NoRoute(self.why_no_route(start, end))
 
-    def ways_to_drive(self, leg, entry_kmh, step_kmh):
-        """[(exit speed, seconds)] for every exit speed the driver could choose."""
-        key = leg, entry_kmh, step_kmh
+    def ways_to_drive(self, last, leg, following, entry_kmh, step_kmh):
+        """[(exit speed, seconds)] for every exit speed the driver could choose.
+
+        The corners into and out of the road are included. With nothing following, the
+        truck stops at the end.
+        """
+        slices, corner_kmh = self.with_corners(last, leg, following)
+        key = slices, entry_kmh, step_kmh, corner_kmh
         if key not in self._drives:
-            ways, limit = [], math.inf
+            ways, limit = [], corner_kmh
             while limit >= 0:
-                result = drive(self.truck, self.load, self.slices[leg], self.network.traction,
+                result = drive(self.truck, self.load, slices, self.network.traction,
                                self.driving, entry_kmh, limit)
                 if result is None:
                     break  # too fast to slow down that much
                 # The tiny amount stops 24.9999999 from being rounded down to 20.
-                exit_kmh = math.floor(result.exit_kmh / step_kmh + 1e-9) * step_kmh
-                ways.append((float(exit_kmh), result.seconds))
+                exit_kmh = math.floor(result.exit_kmh / step_kmh + 1e-9) * float(step_kmh)
+                # A corner taken at its own limit keeps that speed, without rounding.
+                at_corner = result.exit_kmh >= corner_kmh - 1e-6
+                ways.append((corner_kmh if at_corner else exit_kmh, result.seconds))
                 if exit_kmh == 0 and result.exit_kmh > 0:
                     limit = 0  # rounded down to 0, but the truck has not really stopped yet
+                elif at_corner and exit_kmh < corner_kmh:
+                    limit = exit_kmh
                 else:
                     limit = exit_kmh - step_kmh  # next, choose to leave slower
             self._drives[key] = ways
         return self._drives[key]
+
+    def with_corners(self, last, leg, following):
+        """(the road's slices with the corners at both ends, the speed limit at its far end)"""
+        key = last, leg, following
+        if key not in self._corners:
+            before = self.points[last][:-1] if last else []
+            after = self.points[following][1:] if following else []
+            radii = bend_radii(before + self.points[leg] + after)
+            radii = radii[len(before):len(radii) - len(after)]
+            # Bends too wide to slow any truck count as straight, so equal cases share one answer.
+            radii = [r if self.turning_kmh(r) < self.truck.top_speed_kmh else math.inf for r in radii]
+            slices = tuple(replace(s, radius=min(a, b)) for s, a, b in zip(self.slices[leg], radii, radii[1:]))
+            self._corners[key] = slices, self.turning_kmh(radii[-1]) if following else 0.0
+        return self._corners[key]
+
+    def turning_kmh(self, radius):
+        return self.driving.turning_speed(self.truck, self.network.traction, radius) * 3.6
 
     def route(self, legs):
         """Drive the whole route in one go, with nothing rounded."""
         slices = [s for leg in legs for s in self.slices[leg]]
         if not slices:
             return Route((), 0.0, 0.0)
+        points = self.points[legs[0]][:1] + [p for leg in legs for p in self.points[leg][1:]]
+        slices = add_bends(slices, points)
         result = drive(self.truck, self.load, slices, self.network.traction, self.driving, exit_kmh=0)
         return Route(tuple(legs), sum(s.length for s in slices), result.seconds)
 

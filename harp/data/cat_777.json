@@ -90,6 +90,11 @@
       { "gear": 7, "max_speed_kmh": 67.1, "force_tf": 6.3 }
     ]
   },
+  "working_limits": {
+    "note": "Assumed, not from Caterpillar. Change them to suit the machine and the mine.",
+    "max_grade_percent": 12,
+    "braking_m_s2": 0.5
+  },
   "fuel": {
     "note": "General range for diesel engines at full power, not a figure for this engine. Density is for the fuel bought by the mine in the study.",
     "source": {

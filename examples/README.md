@@ -19,6 +19,7 @@ One row for each point along a road, in driving order.
 | `height` | yes | Height in metres |
 | `one_way` | no | `yes` or `no`. `yes` means first row to last row only |
 | `surface` | no | `A` to `H` from `harp/data/surfaces.json`. Blank means `B` |
+| `speed_limit` | no | km/h. Blank means the site limit, 50 km/h unless changed |
 | `blocked` | no | Any text blocks the road and is kept as the reason |
 
 The optional columns only need filling in once for each road.

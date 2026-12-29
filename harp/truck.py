@@ -1,0 +1,69 @@
+"""What a haul truck can do: its weight, pull, braking and limits."""
+
+import json
+import math
+from bisect import bisect_right
+from dataclasses import dataclass
+from importlib.resources import files
+from pathlib import Path
+
+LOADS = ("empty", "loaded")
+
+
+@dataclass(frozen=True)
+class Truck:
+    name: str
+    mass_t: dict  # tonnes, for "empty" and "loaded"
+    drive_share: dict  # part of the weight on the driven wheels, for each load
+    rimpull: tuple  # (km/h, tonnes-force) points, speed rising
+    retarder: tuple  # (km/h, tonnes-force) for each gear, speed rising
+    max_grade_percent: float  # safe working limit
+    braking_m_s2: float  # how hard the driver slows down
+
+    @property
+    def top_speed_kmh(self):
+        return self.retarder[-1][0]
+
+    def pull(self, speed_kmh):
+        """Pulling force from the rimpull chart, on straight lines between points."""
+        points = self.rimpull
+        if speed_kmh <= points[0][0]:
+            return points[0][1]
+        if speed_kmh >= points[-1][0]:
+            return points[-1][1] if speed_kmh <= self.top_speed_kmh else 0.0
+        i = bisect_right(points, (speed_kmh, math.inf))
+        (v0, f0), (v1, f1) = points[i - 1], points[i]
+        return f0 + (f1 - f0) * (speed_kmh - v0) / (v1 - v0)
+
+    def grip(self, load, traction):
+        """The most force the driven tyres can pass to the road, in tonnes-force."""
+        return traction * self.drive_share[load] * self.mass_t[load]
+
+    def slope_force(self, load, total_percent):
+        """Force along the road in tonnes-force. Positive holds the truck back.
+
+        total_percent is grade plus rolling resistance. Caterpillar's charts use the
+        sine of the slope angle, so this does too.
+        """
+        return self.mass_t[load] * math.sin(math.atan(total_percent / 100))
+
+    def downhill_speed(self, load, total_percent):
+        """Fastest speed the retarder can hold, or None when it cannot hold the truck."""
+        needed = -self.slope_force(load, total_percent)
+        speeds = [speed for speed, force in self.retarder if force >= needed]
+        return max(speeds) if speeds else None
+
+
+def load_truck(path=None):
+    """Read a truck file. With no path, the built-in Cat 777."""
+    source = Path(path) if path else files("harp").joinpath("data", "cat_777.json")
+    data = json.loads(source.read_text(encoding="utf-8"))
+    return Truck(
+        name=data["name"],
+        mass_t={load: data["mass_kg"][load] / 1000 for load in LOADS},
+        drive_share={load: data["drive_axle_load_share"][load] for load in LOADS},
+        rimpull=tuple((p["speed_kmh"], p["rimpull_tf"]) for p in data["rimpull"]["points"]),
+        retarder=tuple((g["max_speed_kmh"], g["force_tf"]) for g in data["retarder"]["gears"]),
+        max_grade_percent=data["working_limits"]["max_grade_percent"],
+        braking_m_s2=data["working_limits"]["braking_m_s2"],
+    )

@@ -282,3 +282,64 @@ Bingham, and 3,000 randomly damaged files, none of which may crash the loader.
 
 **Known limit:** two roads that cross on the drawing without a shared point are not
 noticed.
+
+---
+
+## 2026-12-29: Task 5, truck physics
+
+**Owner's decisions:**
+- Safe gradient limit: 12% by default, set for each truck. Other options were 10%
+  (Caterpillar's advice, but it closes every Bingham haul trip) or only what the truck
+  can physically climb (about 35%, unsafe).
+- Speed limit: 50 km/h for the site, changeable for the mine or any road. Other options
+  were no limit, or separate limits for loaded, empty and downhill.
+
+**Done:**
+- `harp/truck.py`: reads a truck file and gives its pull, tyre grip, slope force and
+  safe downhill speed.
+- `harp/physics.py`: drives a truck along a road and returns its time and speeds. It
+  also says why a road is closed to a truck: over its gradient limit, too steep for
+  the engine or retarder, or too slippery.
+- Maps can now hold speed limits and tyre grip.
+
+**Method:** acceleration = gravity x (pull - slope force) / mass, in steps of about 1 m.
+A backwards pass first finds the fastest speed at each point that still lets the truck
+slow down for what is ahead.
+
+**High altitude:** no correction is needed for engine power. Caterpillar's sheet says
+the Tier 2 engine needs no derating up to 4,572 m, and open Bingham roads reach about
+2,412 m. This answers the open question from task 2.
+
+**Assumed values:** braking 0.5 m/s2, tyre grip 0.60 (dry earth), 50 km/h, 12%.
+
+**First results:** a Cat 777 on Bingham Canyon's mapped roads, on the shortest legal
+route, stopping only at each end, with no loading, dumping or queueing.
+
+| Round trip | Distance | Loaded | Empty |
+|---|---|---|---|
+| East shovel and crusher | 9.8 km | 21.0 min | 6.6 min |
+| East shovel and waste dump | 31.0 km | 50.5 min | 19.4 min |
+| South low shovel and crusher | 24.6 km | 29.2 min | 17.6 min |
+| South low shovel and waste dump | 16.5 km | 31.0 min | 11.5 min |
+| South high shovel and crusher | 25.4 km | 27.6 min | 19.0 min |
+| South high shovel and waste dump | 17.3 km | 29.4 min | 12.8 min |
+
+**Effect of each assumption on the total time of these trips:**
+
+| Change | Effect |
+|---|---|
+| Speed limit 40 / 60 km/h | +7.1% / -3.7% |
+| Rolling resistance 1.2% / 4% | -6.9% / +8.7% |
+| Braking 0.25 / 1.0 m/s2 | +1.3% / -0.7% |
+| Rimpull 2% lower (chart reading error) | +1.2% |
+| Tyre grip 0.45 (wet) | 0.0% |
+
+**Commands and results:** `python -m pytest -q`: 97 passed. Hand calculations covered
+steady climbing speed, downhill gear, speeding up, stopping and constant speed.
+
+**Known limits:**
+- Not yet compared with outside travel times. That is the next task.
+- Wet roads only reduce tyre grip. Drivers would also slow down, which is not modelled.
+- Bends, gear-change pauses and the extra effort to spin up wheels are left out, so
+  times are probably a little short.
+- The retarder chart is for sea level and 32 C.

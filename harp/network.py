@@ -1,10 +1,17 @@
 """A mine map in memory: junctions, the roads between them, and named places."""
 
+import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from importlib.resources import files
 
 JOIN_M = 0.5  # points closer than this count as the same point
 MAX_PLACE_DISTANCE_M = 50  # a place further than this from any open road is refused
+SPEED_LIMIT_KMH = 50  # assumed site limit, used when a map does not give one
+TRACTION = 0.60  # dry earth in surfaces.json, assumed when a map does not give one
+
+SURFACES = json.loads(files("harp").joinpath("data", "surfaces.json").read_text(encoding="utf-8"))
+ROLLING_PERCENT = {s["id"]: s["percent"] for s in SURFACES["rolling_resistance"]["surfaces"]}
 
 
 class MapError(ValueError):
@@ -25,6 +32,7 @@ class Road:
     surface: str = "B"  # id in surfaces.json
     blocked: str | None = None  # the reason, or None when open
     name: str | None = None
+    speed_limit_kmh: float | None = None  # None: use the site limit
 
     @property
     def length(self):
@@ -46,6 +54,9 @@ class Network:
     junctions: dict  # id -> (x, y, height)
     roads: dict  # id -> Road
     places: dict  # id -> Place
+    speed_limit_kmh: float = SPEED_LIMIT_KMH  # for roads without their own limit
+    traction: float = TRACTION  # tyre grip, 0 to 1
+    rolling_percent: dict = field(default_factory=lambda: dict(ROLLING_PERCENT))  # for each surface
 
     def reachable(self, start, ignore_one_way=False, ignore_blocked=False):
         """Every junction a truck can get to from 'start'."""
@@ -108,7 +119,8 @@ class Network:
         del self.roads[road.id]
         for start, end, points in ((road.start, new, before + [point]), (new, road.end, [point] + after)):
             id = unused(f"{road.id}.1", self.roads)
-            self.roads[id] = Road(id, start, end, points, road.one_way, road.surface, road.blocked, road.name)
+            self.roads[id] = Road(id, start, end, points, road.one_way, road.surface, road.blocked,
+                                  road.name, road.speed_limit_kmh)
         return new
 
 

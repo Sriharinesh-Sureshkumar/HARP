@@ -1,0 +1,73 @@
+import type { Point, Road, RouteResult } from "./api";
+
+/** "shovel_south_low" becomes "Shovel south low". */
+export function placeName(id: string): string {
+  const words = id.replaceAll("_", " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The server writes place ids in quotes. Show them the way the page does. */
+export function readableNames(message: string, ids: string[]): string {
+  return ids.reduce((text, id) => text.replaceAll(`'${id}'`, placeName(id)), message);
+}
+
+export function distance(metres: number): string {
+  return metres < 1000 ? `${Math.round(metres)} m` : `${(metres / 1000).toFixed(2)} km`;
+}
+
+export function duration(seconds: number): string {
+  const total = Math.round(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (hours) return `${hours} h ${minutes} min`;
+  return minutes ? `${minutes} min ${total % 60} s` : `${total} s`;
+}
+
+/** One plain sentence. Small differences are said to be small. */
+export function compareRoutes(shortest: RouteResult, fastest: RouteResult, same: boolean): string {
+  if (same) return "The shortest route is also the fastest.";
+  const saved = shortest.seconds - fastest.seconds;
+  const extra = fastest.metres - shortest.metres;
+  const percent = (saved / shortest.seconds) * 100;
+  return `The fastest route saves ${duration(saved)} (${percent.toFixed(1)}%) but is ${distance(extra)} longer.`;
+}
+
+export function roadFacts(road: Road): { metres: number; steepest: number } {
+  let metres = 0;
+  let steepest = 0;
+  for (let i = 1; i < road.points.length; i++) {
+    const [ax, ay, ah] = road.points[i - 1] as [number, number, number];
+    const [bx, by, bh] = road.points[i] as [number, number, number];
+    const flat = Math.hypot(bx - ax, by - ay);
+    metres += Math.hypot(flat, bh - ah);
+    if (flat > 0) steepest = Math.max(steepest, (Math.abs(bh - ah) / flat) * 100);
+  }
+  return { metres, steepest };
+}
+
+/** Dark at the bottom of the pit, pale at the top. */
+export const HEIGHT_COLOURS = ["#2f3e46", "#46606b", "#62808b", "#829da6", "#a3b7bd"];
+
+export function heightRange(roads: Road[]): [number, number] {
+  let low = Infinity;
+  let high = -Infinity;
+  for (const road of roads)
+    for (const point of road.points) {
+      low = Math.min(low, point[2]!);
+      high = Math.max(high, point[2]!);
+    }
+  return [low, high];
+}
+
+export function heightColour(points: Point[], [low, high]: [number, number]): string {
+  const mean = points.reduce((sum, p) => sum + p[2]!, 0) / points.length;
+  const share = high > low ? (mean - low) / (high - low) : 0;
+  return HEIGHT_COLOURS[Math.min(HEIGHT_COLOURS.length - 1, Math.floor(share * HEIGHT_COLOURS.length))]!;
+}
+
+/** A blank box means "use the normal limit". Undefined means the text cannot be used. */
+export function readLimit(text: string, most: number): number | null | undefined {
+  if (!text.trim()) return null;
+  const value = Number(text);
+  return Number.isFinite(value) && value > 0 && value <= most ? value : undefined;
+}

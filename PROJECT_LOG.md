@@ -826,3 +826,44 @@ road per map. One plan runs at a time. A request that waits 20 s is told the ser
 `harp/cli.py`, `harp/physics.py`, `harp/search.py`, `pyproject.toml` and `README.md`.
 
 **Commands and results:** `python -m pytest -q`: 225 passed, 1 expected failure (road 2).
+
+---
+
+## 2026-12-29: Task 14, website map
+
+**Owner's decision:** draw the map with Leaflet, for its ready-made zooming and panning.
+The other options were plain SVG (recommended at first) and canvas. Leaflet's downside was
+that it is made for world maps, but it has a flat mode (`CRS.Simple`) that works in metres.
+It also draws roads as SVG, so they can be clicked. It is used without a React wrapper.
+
+**Packages:** React, Leaflet, TypeScript, Vite and Vitest, all approved. TypeScript also
+needs type descriptions for React and Leaflet, and Vite needs its React plugin.
+
+**What was built** (`web/`):
+- The Bingham map, with roads shaded by height and the 13 roads trucks cannot use dashed.
+- Pick a start and finish from lists or on the map. Choose safe or ultra safe, and change
+  the speed and slope limits.
+- Click a road to see its length and steepest slope, and to close or open it. Roads can
+  also be closed by typing their name, so a mouse is not needed.
+- Every change replans by itself. Both routes are drawn, with time, distance and fuel range.
+- A waiting message for when the server is asleep.
+
+**Checks:** 15 tests of the website's own logic, a type check and a build. In the browser:
+planning, closing a road, places, ultra safe, limits, a trip with no route, the same start
+and finish, quick typing, and a phone-sized screen.
+
+**Problems found and fixed in the browser**
+- Results overlapped the next section in a short window.
+- The same start and finish gave a 0 s route. A wrong limit left the old answer showing.
+- Messages showed raw names such as shovel_east. Labels crowded each other on a phone.
+
+**Known limits**
+- The site is not online yet, so the waiting message has not been tried on a sleeping server.
+- Slopes shown are smoothed to 12% at most. The page says so.
+- Drawing or editing roads, and opening your own map, are not on the website yet.
+
+**Files:** added `web/`. Changed `.github/workflows/ci.yml` (now also tests and builds the
+website) and `README.md`.
+
+**Commands and results:** `npm test`: 15 passed. `npm run build`: succeeded.
+`python -m pytest -q`: 225 passed, 1 expected failure (road 2).

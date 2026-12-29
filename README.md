@@ -2,8 +2,8 @@
 
 A prototype route planner for haul trucks in open-pit mines.
 
-**Status: early prototype. Route planning works from the terminal and an API.
-There is no website yet.**
+**Status: early prototype. Route planning works from the terminal and on a
+website you run yourself. It is not online yet.**
 
 HARP compares the shortest route with the fastest one for a Cat 777, using road
 gradient, bends, road surface and published truck data, with safe driving limits as
@@ -52,6 +52,14 @@ To run the API that the website will use, then open http://127.0.0.1:8000:
 
 ```powershell
 .venv\Scripts\python -m uvicorn api.main:app --port 8000
+```
+
+With the API running, start the website in a second terminal, then open
+http://localhost:5173. It needs [Node.js](https://nodejs.org) 24.
+
+```powershell
+npm --prefix web ci
+npm --prefix web run dev
 ```
 
 Design decisions and progress are recorded in [PROJECT_LOG.md](PROJECT_LOG.md).

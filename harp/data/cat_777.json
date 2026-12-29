@@ -117,6 +117,14 @@
       "low": 0.213,
       "high": 0.268
     },
-    "density_kg_per_l": 0.8318
+    "density_kg_per_l": 0.8318,
+    "idle": {
+      "note": "Worked out, not listed. The sheet gives 12, 15.63 and 19.27 US gal/h for the 777G at 50%, 30% and 10% idling. A straight line through them gives 2.91 US gal/h when idling.",
+      "source": {
+        "title": "Caterpillar fuel consumption tables from VisionLink data, North America, 9 December 2022, off highway trucks",
+        "url": "https://wheelercat.com/wp-content/uploads/2023/01/Cat-Performance-Handbook-from-VST-fuel-consumption-2022-12-09T21-20-09.pdf"
+      },
+      "l_per_h": 11
+    }
   }
 }

@@ -21,6 +21,10 @@ class Truck:
     turning_radius_m: float  # the tightest turn it can make
     brake_lag_s: float  # time for the service brakes to build up pressure
     brake_friction: float  # what the service brakes achieve, as a part of the weight
+    engine_kw: float
+    fuel_kg_per_kwh: tuple  # (low, high) fuel used for each unit of engine work
+    fuel_kg_per_l: float
+    idle_l_per_h: float
 
     @property
     def top_speed_kmh(self):
@@ -70,4 +74,8 @@ def load_truck(path=None):
         turning_radius_m=data["turning"]["radius_m"],
         brake_lag_s=data["service_brakes"]["lag_s"],
         brake_friction=data["service_brakes"]["friction"],
+        engine_kw=data["engine_net_power_kw"]["value"],
+        fuel_kg_per_kwh=tuple(data["fuel"]["specific_consumption_kg_per_kwh"][x] for x in ("low", "high")),
+        fuel_kg_per_l=data["fuel"]["density_kg_per_l"],
+        idle_l_per_h=data["fuel"]["idle"]["l_per_h"],
     )

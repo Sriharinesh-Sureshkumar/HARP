@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 from harp.driving import SAFE
+from harp.fuel import Fuel, fuel_used, full_power_seconds
 from harp.physics import Path, add_bends, drive, road_points, road_slices, why_closed
 from harp.saved import SavedAnswers, fingerprint
 from harp.turns import LOOK_M, bend_radii
@@ -277,13 +278,26 @@ class Trip:
 
     def route(self, legs):
         """Drive the whole route in one go, with nothing rounded."""
-        slices = [s for leg in legs for s in self.slices[leg]]
+        slices = self.route_slices(legs)
         if not slices:
             return Route((), 0.0, 0.0)
-        points = self.points[legs[0]][:1] + [p for leg in legs for p in self.points[leg][1:]]
-        slices = add_bends(slices, points)
         result = drive(self.truck, self.load, slices, self.network.traction, self.driving, exit_kmh=0)
         return Route(tuple(legs), sum(s.length for s in slices), result.seconds)
+
+    def route_slices(self, legs):
+        """Every slice of a route, with the bends measured along the whole route."""
+        if not legs:
+            return []
+        points = self.points[legs[0]][:1] + [p for leg in legs for p in self.points[leg][1:]]
+        return add_bends([s for leg in legs for s in self.slices[leg]], points)
+
+    def fuel(self, route):
+        """Estimated fuel for a route, starting from rest and stopping at the end."""
+        if not route.legs:
+            return Fuel(0.0, 0.0, 0.0)
+        full = full_power_seconds(self.truck, self.load, self.route_slices(route.legs),
+                                  self.network.traction, self.driving)
+        return fuel_used(self.truck, route.seconds, full)
 
     def why_no_route(self, start, end):
         reason = self.network.why_no_route(start, end)

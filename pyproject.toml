@@ -18,6 +18,9 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest"]
 
+[project.scripts]
+harp = "harp.cli:main"
+
 [project.urls]
 Repository = "https://github.com/Sriharinesh-Sureshkumar/harp"
 

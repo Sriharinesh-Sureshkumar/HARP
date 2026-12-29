@@ -2,19 +2,42 @@
 
 A prototype route planner for haul trucks in open-pit mines.
 
-**Status: early development. There is no working route planner yet.**
+**Status: early prototype. Route planning works from the terminal. There is no website yet.**
 
-The goal is to pick a load point and a dump point, then compare the best route
-with the shortest one, using road gradient, road condition and published truck
-performance data.
+HARP compares the shortest route with the fastest one for a Cat 777, using road
+gradient, bends, road surface and published truck data, with safe driving limits as
+normal. It also gives a rough fuel estimate.
 
 HARP is a student project. It has not been validated by a mine and must not be
 used for real operating or safety decisions.
 
+## Plan a route
+
+After the setup in [Development](#development):
+
+```powershell
+.venv\Scripts\harp places
+.venv\Scripts\harp route shovel_east waste_dump_north_east --round-trip
+```
+
+```
+shovel_east to waste_dump_north_east, loaded
+  Shortest   15.49 km    51.7 min    167 L (148 to 186)
+  Fastest    15.73 km    51.0 min    165 L (146 to 184)
+  Fastest compared with shortest: +245 m, -43 s (-1.4%), -2.0 L
+```
+
+These are model results for a Cat 777 on Bingham Canyon's mapped roads. The shovel
+positions are assumed. Fuel uses a general diesel range, not a figure for this engine.
+
+Useful options: `--driving ultra-safe`, `--close ROAD`, `--speed-limit KMH`,
+`--max-grade PERCENT` and `--roads`. Run `harp route --help` for the rest.
+
 ## Use your own map
 
 HARP reads maps from a spreadsheet (CSV) or its own JSON format, and explains what
-is wrong with a map it cannot use. See [examples/README.md](examples/README.md).
+is wrong with a map it cannot use. To plan on your map, add `--map roads.csv places.csv`
+after the start and end. See [examples/README.md](examples/README.md).
 
 ## Development
 

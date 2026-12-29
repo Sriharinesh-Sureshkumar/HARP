@@ -717,3 +717,63 @@ now saved with the road answers.
 `harp/saved.py`.
 
 **Commands and results:** `python -m pytest -q`: 178 passed, 1 expected failure (road 2).
+
+---
+
+## 2026-12-29: Task 12, fuel and the `harp` command
+
+**Owner's decisions:** A* with the road guess is the default search. Fuel uses the middle
+of the published range and always shows low to high. Idle fuel is 11 L/h. The other
+options were the low value only, or scaling the results down to Caterpillar's average.
+
+**Fuel model** (`harp/fuel.py`): at full power the engine burns its most fuel. At part
+power it burns proportionally less, down to the idle rate when braking, rolling downhill
+or waiting. The part of full power used is the pull needed divided by the pull available
+at that speed.
+
+| Value | Number | Source |
+|---|---|---|
+| Engine power | 704 kW net | Cat 777 sheet |
+| Fuel for engine work | 0.213 to 0.268 kg/kWh, middle 0.2405 | General diesel range, already in the truck file |
+| Idle | 11 L/h | Worked out from Caterpillar's 2022 table |
+
+**Where 11 L/h comes from:** the table gives the 777G 12, 15.63 and 19.27 US gal/h at 50%,
+30% and 10% idling. One straight line fits all three: 2.91 gal/h (11 L/h) idling and
+21.09 gal/h (80 L/h) working. The 777G is a close relative of this truck, not the same one.
+
+**Round trips on Bingham's fastest routes, safe driving, without loading or dumping:**
+
+| Round trip | Middle | Low to high |
+|---|---|---|
+| East shovel and crusher | 75 L | 67 to 83 L |
+| East shovel and waste dump | 190 L | 169 to 211 L |
+| South low shovel and crusher | 114 L | 101 to 126 L |
+| South low shovel and waste dump | 113 L | 100 to 125 L |
+| South high shovel and crusher | 110 L | 97 to 122 L |
+| South high shovel and waste dump | 108 L | 96 to 121 L |
+
+**Warning:** HARP averages 143 L/h while driving, about 80% above Caterpillar's 80 L/h.
+Likely reasons are the long steep climbs (646 m up on one trip) and HARP driving as fast
+as its limits allow. Neither is proven, so the litres are rough.
+
+**Fastest against shortest:** only the east shovel and waste dump trips differ. The fastest
+route uses 2.0 L less loaded and 0.4 L more empty. This is too small to claim a saving.
+
+**Checks:** hand calculations for idling, full power, steady speed and downhill, and a
+separate energy sum for one loaded climb, which agrees within 5%.
+
+**The command:** `harp places`, `harp route START END` and `harp check FILE`. Options: map,
+load, round trip, driving, speed limit, steepest gradient, closed roads, list of roads, and
+a folder for saved road answers. Nothing is saved unless a folder is given.
+
+**Problem found:** a web search summary gave another truck's numbers for the 777, and the
+text copy of the table had its rows mixed up. The values were taken only after reading the
+table in its original order.
+
+**Files:** added `harp/fuel.py`, `harp/cli.py`, `harp/__main__.py`, `tests/test_fuel.py`
+and `tests/test_cli.py`. Changed `harp/search.py`, `harp/truck.py`,
+`harp/data/cat_777.json`, `pyproject.toml` and `README.md`.
+
+**Commands and results:** `python -m pytest -q`: 200 passed, 1 expected failure (road 2).
+
+**Source:** https://wheelercat.com/wp-content/uploads/2023/01/Cat-Performance-Handbook-from-VST-fuel-consumption-2022-12-09T21-20-09.pdf

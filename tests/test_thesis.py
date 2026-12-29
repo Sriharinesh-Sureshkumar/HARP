@@ -9,11 +9,14 @@ from dataclasses import replace
 
 import pytest
 
+from harp.driving import CHART_LIMIT
 from harp.physics import Slice, drive
 from harp.truck import load_truck
 
 NO_LIMIT = 999
-TRUCK = replace(load_truck(), braking_m_s2=0.417)  # TALPAC's braking
+TRUCK = load_truck()
+# HARP's safety margins are off, because TALPAC does not have them.
+DRIVING = replace(CHART_LIMIT, braking_m_s2=0.417)  # TALPAC's braking
 
 ROAD_2 = pytest.mark.xfail(strict=True, reason="Known failure: HARP is 18% faster on the 5% downhill")
 
@@ -27,5 +30,5 @@ ROAD_2 = pytest.mark.xfail(strict=True, reason="Known failure: HARP is 18% faste
 ])
 def test_within_15_percent_of_talpac(sections, talpac_minutes):
     slices = [Slice(length, grade, 0, limit, length) for length, grade, limit in sections]
-    minutes = drive(TRUCK, "loaded", slices, traction=0.60).seconds / 60
+    minutes = drive(TRUCK, "loaded", slices, traction=0.60, driving=DRIVING).seconds / 60
     assert minutes == pytest.approx(talpac_minutes, rel=0.15)

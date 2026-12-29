@@ -401,3 +401,85 @@ tests will report it if that ever changes.
 **Thesis link:** https://vtechworks.lib.vt.edu/items/5853afaf-6718-4d5b-852a-1e8bedca66c2
 
 **Commands and results:** `python -m pytest -q`: 100 passed, 1 expected failure (road 2).
+
+---
+
+## 2026-12-29: Task 7, safe driving, and a second look at road 2
+
+### Was a 40 km/h limit the reason for the road 2 failure?
+Probably not. Roads 1 and 2 both have a flat stretch, so one flat limit was tried on both:
+
+| Explanation tried | Road 1 | Road 2 |
+|---|---|---|
+| HARP as it was | -1% | -18% |
+| 40 km/h limit on the flat | +7% | +2% |
+| Loaded truck 3% heavier, so it needs gear 5 | +1% | -2% |
+
+With a 3% heavier truck, all four roads are within about 2%. A 40 km/h limit makes
+road 1 worse. A borderline gear is the better explanation. It is still not proven, as
+the thesis does not list its limits. Road 2 stays a recorded failure: the comparison
+runs without HARP's safety margins, as its rules said.
+
+### Safe driving
+**Owner's decision:** safe driving, with driver reaction time, is the normal option, and
+there is an ultra-safe option. The threshold values were chosen from published sources
+where they exist, and are open to the owner's review.
+
+| Threshold | Safe (normal) | Ultra safe | Source |
+|---|---|---|---|
+| Driver reaction time | 1.5 s | 1.5 s | Tannant and Regensburg 2001 |
+| Brake pressure build-up | 4.5 s | 4.5 s | Same, SAE value for a 180 t truck |
+| Service brake friction | 0.30 | 0.30 | Same |
+| Must stop within 61 m (200 ft) | After the brakes bite | Including reaction | Kaufman and Ault 1977 advise 200 ft of braking. Counting reaction as well is our stricter version |
+| Spare retarder force | 10% | 25% | Assumed |
+| Planned braking | 0.5 m/s2 | 0.3 m/s2 | Assumed |
+
+The site limit (50 km/h) and gradient limit (12%) still apply to both. A third setting,
+"chart limit", has no margins and is only for comparing with other software.
+
+**Speeds this gives (km/h, loaded / empty, firm dirt):**
+
+| Downhill | Chart limit | Safe | Ultra safe |
+|---|---|---|---|
+| Flat | 50 / 50 | 50 / 50 | 30 / 30 |
+| 5% | 50 / 50 | 50 / 50 | 22 / 22 |
+| 8% | 37 / 50 | 37 / 42 | 16 / 16 |
+| 10% | 27 / 50 | 27 / 35 | 13 / 13 |
+| 12% | 20 / 49 | 20 / 28 | 9 / 9 |
+
+For comparison, the 2001 guide's survey of 13 mines includes site limits of 50 km/h and
+one of "30km/hr (8km/hr downhill loaded)".
+
+**Effect on the six Bingham round trips:** safe takes 6% longer than the chart limit.
+Ultra safe takes 53% longer than safe. Safe results replace the times in task 5.
+
+| Round trip | Safe (min) | Ultra safe (min) |
+|---|---|---|
+| East shovel and crusher | 29.8 | 44.2 |
+| East shovel and waste dump | 74.0 | 110.2 |
+| South low shovel and crusher | 49.1 | 79.1 |
+| South low shovel and waste dump | 45.2 | 67.3 |
+| South high shovel and crusher | 48.6 | 78.7 |
+| South high shovel and waste dump | 44.6 | 66.9 |
+
+**How sensitive safe is:** retarder spare of 0% or 25% changes the total by -0.6% or
++1.0%. A reaction time of 1.0 s or 2.5 s changes it by -0.8% or +2.0%.
+
+**Files:** added `harp/driving.py` and `tests/test_driving.py`. Changed `harp/truck.py`,
+`harp/physics.py`, `harp/data/cat_777.json` and the physics and thesis tests.
+
+**Commands and results:** `python -m pytest -q`: 112 passed, 1 expected failure (road 2).
+
+**Known limits:**
+- These are planning values. The guide says its formula is not based on field tests and
+  is only a rough guide, and that the manufacturer should confirm the brakes.
+- HARP does not know how far a driver can see. At 50 km/h on the flat a safe stop takes
+  about 116 m in total, so sharp bends and crests need a lower limit.
+- An Australian safety alert (NSW, SA06-13) asks for extra brake checks on slopes over
+  10%. HARP allows up to 12%.
+- Traffic, fog, tiredness and brake fade are not modelled.
+
+**Sources:**
+- https://open.library.ubc.ca/media/download/pdf/52383/1.0102562/1
+- https://stacks.cdc.gov/view/cdc/8915/cdc_8915_DS1.pdf
+- https://www.resources.nsw.gov.au/sites/default/files/documents/sa06-13-braking-standards-for-trucks.pdf

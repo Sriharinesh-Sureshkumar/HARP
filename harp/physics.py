@@ -7,7 +7,9 @@ truck, the retarder and the speed limit allow, and brakes in time for what is ah
 import math
 from dataclasses import dataclass
 
-GRAVITY = 9.80665  # m/s2
+from harp.driving import GRAVITY, SAFE
+
+MIN_SPEED_M_S = 0.5  # assumed: a road that is only safe below this speed is closed
 STEP_M = 1.0  # the pull changes with speed, so slices are worked out 1 m at a time
 HEIGHT_ROUNDING_M = 0.03  # map heights are rounded, so allow this much extra rise
 
@@ -41,7 +43,7 @@ def road_slices(network, road, forward=True):
     return result
 
 
-def why_closed(truck, load, slices, traction):
+def why_closed(truck, load, slices, traction, driving=SAFE):
     """Why this truck may not use these slices, or None when it may."""
     for s in slices:
         allowed = truck.max_grade_percent + HEIGHT_ROUNDING_M / s.flat_length * 100 if s.flat_length else 0
@@ -52,26 +54,30 @@ def why_closed(truck, load, slices, traction):
             return "too steep for the engine"
         if abs(force) >= truck.grip(load, traction):
             return "too slippery"
-        if truck.downhill_speed(load, s.grade + s.rolling) is None:
+        if truck.downhill_speed(load, s.grade + s.rolling, driving.retarder_spare) is None:
             return "too steep for the retarder"
+        if driving.emergency_speed(truck, traction, s.grade) <= MIN_SPEED_M_S:
+            return "too steep to stop safely in an emergency"
     return None
 
 
-def drive(truck, load, slices, traction, entry_kmh=0.0, exit_kmh=math.inf):
+def drive(truck, load, slices, traction, driving=SAFE, entry_kmh=0.0, exit_kmh=math.inf):
     """Drive the slices. Returns None if the truck enters too fast to brake in time.
 
     entry_kmh is the speed at the start. exit_kmh is the most allowed at the end:
     0 means stop there. Call why_closed first.
     """
     # Fastest speed allowed in each slice, in m/s.
-    allowed = [min(s.limit_kmh, truck.top_speed_kmh, truck.downhill_speed(load, s.grade + s.rolling)) / 3.6
+    allowed = [min(s.limit_kmh / 3.6, truck.top_speed_kmh / 3.6,
+                   truck.downhill_speed(load, s.grade + s.rolling, driving.retarder_spare) / 3.6,
+                   driving.emergency_speed(truck, traction, s.grade))
                for s in slices]
 
     # Backwards: the fastest speed at each point that still lets the truck slow down.
     ceiling = [0.0] * (len(slices) + 1)
     ceiling[-1] = min(exit_kmh / 3.6, allowed[-1])
     for i in range(len(slices) - 1, -1, -1):
-        brake_from = math.sqrt(ceiling[i + 1] ** 2 + 2 * truck.braking_m_s2 * slices[i].length)
+        brake_from = math.sqrt(ceiling[i + 1] ** 2 + 2 * driving.braking_m_s2 * slices[i].length)
         ceiling[i] = min(brake_from, allowed[i], allowed[i - 1] if i else math.inf)
     speed = entry_kmh / 3.6
     if speed > ceiling[0] + 1e-9:
@@ -91,7 +97,7 @@ def drive(truck, load, slices, traction, entry_kmh=0.0, exit_kmh=math.inf):
         step = s.length / steps
         for n in range(1, steps + 1):
             left = s.length - n * step
-            top = min(allowed[i], math.sqrt(ceiling[i + 1] ** 2 + 2 * truck.braking_m_s2 * left))
+            top = min(allowed[i], math.sqrt(ceiling[i + 1] ** 2 + 2 * driving.braking_m_s2 * left))
             # v^2 = u^2 + 2as, using the acceleration at the speed half way through.
             middle = math.sqrt(max(0.0, speed ** 2 + gain(speed) * step))
             new = min(top, math.sqrt(max(0.0, speed ** 2 + 2 * gain(middle) * step)))

@@ -18,7 +18,8 @@ class Truck:
     rimpull: tuple  # (km/h, tonnes-force) points, speed rising
     retarder: tuple  # (km/h, tonnes-force) for each gear, speed rising
     max_grade_percent: float  # safe working limit
-    braking_m_s2: float  # how hard the driver slows down
+    brake_lag_s: float  # time for the service brakes to build up pressure
+    brake_friction: float  # what the service brakes achieve, as a part of the weight
 
     @property
     def top_speed_kmh(self):
@@ -47,9 +48,9 @@ class Truck:
         """
         return self.mass_t[load] * math.sin(math.atan(total_percent / 100))
 
-    def downhill_speed(self, load, total_percent):
-        """Fastest speed the retarder can hold, or None when it cannot hold the truck."""
-        needed = -self.slope_force(load, total_percent)
+    def downhill_speed(self, load, total_percent, spare=0.0):
+        """Fastest speed the retarder can hold with some force to spare, or None if it cannot."""
+        needed = -self.slope_force(load, total_percent) * (1 + spare)
         speeds = [speed for speed, force in self.retarder if force >= needed]
         return max(speeds) if speeds else None
 
@@ -65,5 +66,6 @@ def load_truck(path=None):
         rimpull=tuple((p["speed_kmh"], p["rimpull_tf"]) for p in data["rimpull"]["points"]),
         retarder=tuple((g["max_speed_kmh"], g["force_tf"]) for g in data["retarder"]["gears"]),
         max_grade_percent=data["working_limits"]["max_grade_percent"],
-        braking_m_s2=data["working_limits"]["braking_m_s2"],
+        brake_lag_s=data["service_brakes"]["lag_s"],
+        brake_friction=data["service_brakes"]["friction"],
     )

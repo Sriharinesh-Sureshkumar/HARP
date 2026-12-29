@@ -92,8 +92,16 @@
   },
   "working_limits": {
     "note": "Assumed, not from Caterpillar. Change them to suit the machine and the mine.",
-    "max_grade_percent": 12,
-    "braking_m_s2": 0.5
+    "max_grade_percent": 12
+  },
+  "service_brakes": {
+    "note": "Typical values for large haul trucks, not measured on a Cat 777. The lag is for a truck of about 180 t.",
+    "source": {
+      "title": "Tannant and Regensburg, Guidelines for Mine Haul Road Design, 2001, section 2.3",
+      "url": "https://open.library.ubc.ca/media/download/pdf/52383/1.0102562/1"
+    },
+    "lag_s": 4.5,
+    "friction": 0.3
   },
   "fuel": {
     "note": "General range for diesel engines at full power, not a figure for this engine. Density is for the fuel bought by the mine in the study.",

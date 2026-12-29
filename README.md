@@ -2,7 +2,8 @@
 
 A prototype route planner for haul trucks in open-pit mines.
 
-**Status: early prototype. Route planning works from the terminal. There is no website yet.**
+**Status: early prototype. Route planning works from the terminal and an API.
+There is no website yet.**
 
 HARP compares the shortest route with the fastest one for a Cat 777, using road
 gradient, bends, road surface and published truck data, with safe driving limits as
@@ -45,6 +46,12 @@ after the start and end. See [examples/README.md](examples/README.md).
 python -m venv .venv
 .venv\Scripts\python -m pip install -e ".[dev]"
 .venv\Scripts\python -m pytest
+```
+
+To run the API that the website will use, then open http://127.0.0.1:8000:
+
+```powershell
+.venv\Scripts\python -m uvicorn api.main:app --port 8000
 ```
 
 Design decisions and progress are recorded in [PROJECT_LOG.md](PROJECT_LOG.md).

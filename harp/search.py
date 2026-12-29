@@ -291,6 +291,18 @@ class Trip:
         points = self.points[legs[0]][:1] + [p for leg in legs for p in self.points[leg][1:]]
         return add_bends([s for leg in legs for s in self.slices[leg]], points)
 
+    def profile(self, route):
+        """Every point of a route: (x, y, height, metres, seconds, km/h). For maps and charts."""
+        if not route.legs:
+            return []
+        slices = self.route_slices(route.legs)
+        points = self.points[route.legs[0]][:1] + [p for leg in route.legs for p in self.points[leg][1:]]
+        result = drive(self.truck, self.load, slices, self.network.traction, self.driving, exit_kmh=0)
+        metres = [0.0]
+        for s in slices:
+            metres.append(metres[-1] + s.length)
+        return [(*p[:3], m, t, v) for p, m, t, v in zip(points, metres, result.times, result.speeds_kmh)]
+
     def fuel(self, route):
         """Estimated fuel for a route, starting from rest and stopping at the end."""
         if not route.legs:

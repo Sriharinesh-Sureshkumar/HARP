@@ -32,6 +32,7 @@ class Drive:
     seconds: float
     exit_kmh: float
     speeds_kmh: tuple  # at the start of each slice, plus the end of the last
+    times: tuple = ()  # seconds since the start, at the same spots
 
 
 def road_points(road, forward=True):
@@ -122,7 +123,7 @@ class Path:
             speeds.append(speed)
             times.append(times[-1] + seconds)
         self._last[entry_kmh] = ceiling, speeds, times
-        return Drive(times[-1], speeds[-1] * 3.6, tuple(v * 3.6 for v in speeds))
+        return Drive(times[-1], speeds[-1] * 3.6, tuple(v * 3.6 for v in speeds), tuple(times))
 
     @property
     def top_entry_kmh(self):

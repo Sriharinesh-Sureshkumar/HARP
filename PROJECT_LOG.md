@@ -777,3 +777,52 @@ and `tests/test_cli.py`. Changed `harp/search.py`, `harp/truck.py`,
 **Commands and results:** `python -m pytest -q`: 200 passed, 1 expected failure (road 2).
 
 **Source:** https://wheelercat.com/wp-content/uploads/2023/01/Cat-Performance-Handbook-from-VST-fuel-consumption-2022-12-09T21-20-09.pdf
+
+---
+
+## 2026-12-29: Task 13, the API
+
+**Owner's decision:** install FastAPI (answers requests), Uvicorn (the server) and HTTPX
+(tests only). FastAPI and Uvicorn are optional extras, so the `harp` command still needs
+no other packages.
+
+**What was built** (`api/main.py`):
+
+| Address | What it does |
+|---|---|
+| `GET /api/health` | Says the server is awake |
+| `GET /api/map` | The Bingham Canyon map, with its sources and licence |
+| `POST /api/check` | Problems and warnings for a user's own map |
+| `POST /api/plan` | Shortest and fastest route, with time, fuel range, and the position, height, time and speed at every point |
+
+- The planning steps moved to `harp/compare.py`, which the command and the API share, so
+  they cannot give different answers.
+- Nothing a user sends is stored. A user's own map is sent with every request.
+- Every error is a list of plain messages called `problems`.
+- Only listed websites may call the API from a browser.
+
+**Limits (our choice, not measured needs):** 5 MB per request, 30,000 points and 500 km of
+road per map. One plan runs at a time. A request that waits 20 s is told the server is busy.
+
+**Measured on the owner's computer:**
+
+| Request | Time |
+|---|---|
+| East shovel to waste dump, first time | 2.5 to 3.0 s |
+| Same request again | 0.01 s |
+| Same trip with one road closed | 2.8 s, or 1.2 to 1.4 s with road answers saved |
+| Made-up map close to the point limit (1,104 roads) | 19 s |
+
+**Checks:** 25 API tests. One reads the same trip from the command and compares them. Also,
+640 requests with one value replaced by something broken caused no crash.
+
+**Known limits**
+- The largest allowed map holds up everyone else for about 19 s, and longer on a slower
+  server. The limits may need to be lower once the real server is measured.
+- The test tools now warn that HTTPX support will be replaced by a newer package. The tests
+  still work. Changing it needs the owner's approval.
+
+**Files:** added `api/main.py`, `harp/compare.py` and `tests/test_api.py`. Changed
+`harp/cli.py`, `harp/physics.py`, `harp/search.py`, `pyproject.toml` and `README.md`.
+
+**Commands and results:** `python -m pytest -q`: 225 passed, 1 expected failure (road 2).

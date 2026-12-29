@@ -1,0 +1,223 @@
+"""The HARP API: plans routes for the website.
+
+Run:  .venv\\Scripts\\python -m uvicorn api.main:app --port 8000
+Then open http://127.0.0.1:8000/docs to try it.
+
+Nothing a user sends is stored. A user's own map is sent with every request.
+"""
+
+import json
+import os
+import threading
+from functools import lru_cache
+from importlib.resources import files
+from typing import Literal
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+import harp
+from harp.checker import check
+from harp.compare import PlanError, compare, find_place, prepare, usual_load
+from harp.loader import load_bingham, read_harp
+from harp.network import MapError
+from harp.truck import load_truck
+
+# Limits, so one request cannot tie up a small server. All chosen by us, not measured needs.
+MAX_BODY_BYTES = 5_000_000  # the Bingham map is under 1 MB
+MAX_POINTS = 30_000  # Bingham has about 10,000
+MAX_KM = 500  # Bingham has under 100
+MAX_PROBLEMS = 50  # listed in one answer
+WAIT_SECONDS = 20  # how long a request may queue before being told the server is busy
+
+BINGHAM_TEXT = files("harp").joinpath("data", "bingham.json").read_bytes()
+BINGHAM = load_bingham()
+TRUCK = load_truck()
+FOLDER = os.environ.get("HARP_SAVED") or None  # where Bingham's road answers are kept
+WEBSITES = [site.strip() for site in os.environ.get("HARP_WEBSITES", "http://localhost:5173").split(",") if site.strip()]
+
+planning = threading.Lock()  # planning is heavy and remembers its work, so one at a time
+
+
+class Failure(Exception):
+    def __init__(self, status, *problems):
+        self.status, self.problems = status, list(problems)
+
+
+class Limits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PlanRequest(Limits):
+    start: str = Field(max_length=200)
+    end: str = Field(max_length=200)
+    map: dict | None = Field(None, description="A HARP map. Leave out for Bingham Canyon.")
+    load: Literal["loaded", "empty"] | None = Field(None, description="Normally loaded from a shovel, otherwise empty.")
+    driving: Literal["safe", "ultra-safe"] = "safe"
+    speed_limit_kmh: float | None = Field(None, gt=0, le=100, allow_inf_nan=False)
+    max_grade_percent: float | None = Field(None, gt=0, le=30, allow_inf_nan=False)
+    closed: list[str] = Field(default_factory=list, max_length=1000, description="Road ids to close for this plan.")
+
+
+class CheckRequest(Limits):
+    map: dict
+
+
+class BodyLimit:
+    """Refuses a body that is too big, without reading all of it."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        chunks, size = [], 0
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                return  # the user left
+            size += len(message.get("body", b""))
+            if size > MAX_BODY_BYTES:
+                answer = problems_answer(413, [f"That is too big. The limit is {MAX_BODY_BYTES // 1_000_000} MB."])
+                return await answer(scope, receive, send)
+            chunks.append(message.get("body", b""))
+            if not message.get("more_body"):
+                break
+        whole = {"type": "http.request", "body": b"".join(chunks), "more_body": False}
+
+        async def replay():
+            nonlocal whole
+            if whole:
+                message, whole = whole, None
+                return message
+            return await receive()
+        await self.app(scope, replay, send)
+
+
+def problems_answer(status, problems):
+    extra = len(problems) - MAX_PROBLEMS
+    shown = problems[:MAX_PROBLEMS] + ([f"And {extra} more."] if extra > 0 else [])
+    return JSONResponse({"problems": shown}, status)
+
+
+app = FastAPI(title="HARP", version=harp.__version__,
+              description="Haul truck route planner. A prototype: not for real operating or safety decisions.")
+app.add_middleware(BodyLimit)
+app.add_middleware(CORSMiddleware, allow_origins=WEBSITES, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+
+
+@app.exception_handler(Failure)
+def failure(request: Request, error: Failure):
+    return problems_answer(error.status, error.problems)
+
+
+@app.exception_handler(MapError)
+def map_error(request: Request, error: MapError):
+    return problems_answer(422, error.problems)
+
+
+@app.exception_handler(PlanError)
+def plan_error(request: Request, error: PlanError):
+    return problems_answer(422, [str(error)])
+
+
+@app.exception_handler(RequestValidationError)
+def bad_request(request: Request, error: RequestValidationError):
+    return problems_answer(422, [f"{'.'.join(str(x) for x in e['loc'][1:]) or 'request'}: {e['msg']}"
+                                 for e in error.errors()])
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse("/docs")
+
+
+@app.get("/api/health")
+def health():
+    """Also used to wake the server up."""
+    return {"ready": True, "version": harp.__version__}
+
+
+@app.get("/api/map")
+def bingham():
+    """The Bingham Canyon map, with its sources and licence."""
+    return Response(BINGHAM_TEXT, media_type="application/json", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.post("/api/check")
+def check_map(request: CheckRequest):
+    """Warnings about a map that can be used. Problems (422) if it cannot."""
+    network = read_map(request.map)
+    warnings = check(network)
+    return {"name": network.name, "roads": len(network.roads), "places": list(network.places),
+            "warnings": warnings[:MAX_PROBLEMS], "more_warnings": max(0, len(warnings) - MAX_PROBLEMS)}
+
+
+@app.post("/api/plan")
+def plan(request: PlanRequest):
+    """The shortest and the fastest route between two places."""
+    network = BINGHAM if request.map is None else read_map(request.map)
+    load = request.load or usual_load(find_place(network, request.start))
+    find_place(network, request.end)
+    settings = (load, request.driving, request.speed_limit_kmh, request.max_grade_percent, tuple(sorted(set(request.closed))))
+    if not planning.acquire(timeout=WAIT_SECONDS):
+        raise Failure(503, "The server is busy. Please try again in a moment.")
+    try:
+        if request.map is None:
+            text = bingham_answer(request.start, request.end, settings)
+        else:
+            text = answer(prepare(network, TRUCK, *settings), request.start, request.end, request.driving)
+    finally:
+        planning.release()
+    return Response(text, media_type="application/json")
+
+
+def answer(trip, start, end, driving):
+    result = compare(trip, start, end)
+    return json.dumps({
+        "map": trip.network.name, "truck": trip.truck.name, "load": trip.load, "driving": driving,
+        "same_route": result.same,
+        "shortest": describe(trip, result.shortest, result.shortest_fuel),
+        "fastest": describe(trip, result.fastest, result.fastest_fuel),
+        "note": "Prototype estimate. Not for real operating or safety decisions.",
+    }, allow_nan=False)
+
+
+@lru_cache(maxsize=64)  # about 150 KB each
+def bingham_answer(start, end, settings):
+    return answer(bingham_trip(*settings), start, end, settings[1])
+
+
+@lru_cache(maxsize=8)
+def bingham_trip(load, driving, speed_limit_kmh, max_grade_percent, closed):
+    # Only the normal limits are saved to disk, so odd values cannot fill it up.
+    folder = FOLDER if speed_limit_kmh is None and max_grade_percent is None else None
+    return prepare(BINGHAM, TRUCK, load, driving, speed_limit_kmh, max_grade_percent, closed, folder)
+
+
+def read_map(data):
+    roads = data.get("roads")
+    if isinstance(roads, list):
+        points = sum(len(r["points"]) for r in roads if isinstance(r, dict) and isinstance(r.get("points"), list))
+        if points > MAX_POINTS:
+            raise Failure(413, f"The map has {points:,} points. The limit is {MAX_POINTS:,}.")
+    network = read_harp(data)
+    km = sum(road.length for road in network.roads.values()) / 1000
+    if not km <= MAX_KM:
+        raise Failure(413, f"The map has more than {MAX_KM} km of road. Check that x and y are in metres.")
+    return network
+
+
+def describe(trip, route, fuel):
+    return {
+        "metres": round(route.metres, 1),
+        "seconds": round(route.seconds, 1),
+        "fuel_litres": {"low": round(fuel.low, 1), "middle": round(fuel.middle, 1), "high": round(fuel.high, 1)},
+        "roads": [{"id": leg.road, "forward": leg.forward} for leg in route.legs],
+        "point_columns": ["x", "y", "height", "metres", "seconds", "kmh"],
+        "points": [[round(v, 2) for v in point] for point in trip.profile(route)],
+    }

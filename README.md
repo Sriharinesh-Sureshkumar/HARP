@@ -24,3 +24,8 @@ Design decisions and progress are recorded in [PROJECT_LOG.md](PROJECT_LOG.md).
 ## Licence
 
 The code is under the [MIT licence](LICENSE).
+
+The map file `harp/data/bingham.json` is under the
+[Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/) instead.
+Its roads are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+and its heights come from the USGS 3D Elevation Program.

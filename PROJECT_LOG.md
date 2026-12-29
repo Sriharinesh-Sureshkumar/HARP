@@ -168,3 +168,63 @@ grade % x weight. The difference is about 4% at 30% grade and under 1% at 10%.
 retarder forces for some gears were slightly above the lowest point of the line. All
 seven were measured again across the whole gear and rounded down to 0.1 t. The values
 in `cat_777.json` are the corrected ones.
+
+---
+
+## 2026-12-29: Task 3, Bingham Canyon map (waiting for owner's approval)
+
+**Done:** a map with 209 roads, 163 junctions, one crusher, one waste dump and three
+shovels. 77.1 km is open to trucks and 13.3 km is blocked.
+
+**Owner's decisions:**
+- Real Bingham Canyon roads plus a mine layer, not an invented mine.
+- Keep the connected network, and assume firm, maintained dirt (2.5% rolling
+  resistance) everywhere.
+- Roads from July 2023 with open gradients limited to 12%. Other options were
+  averaging only, a 10% limit, or leaving out the pit.
+- Block real mountain tracks instead of correcting them.
+
+**Problem and fix:** the first plan was to average heights over a short distance.
+With current roads, 12.9% of the length was still steeper than 15%. The heights were
+surveyed in October and November 2023, but main pit roads were redrawn in October
+2025, so the likely cause is that the pit had changed. Roads from July 2023 brought it
+down to 10.4%. A test of whether roads were simply drawn beside their ramps explained
+only 34 of 120 steep points checked, so that idea was dropped.
+
+**Blocking rules:**
+- Mapped as a track, or outside the pit outline, at least 400 m long and steeper than
+  15% for a fifth of its length: "mountain track", 12.0 km.
+- Climbs more than 20% from end to end: 0.2 km.
+- Can only be reached by blocked roads: 1.1 km.
+
+**12% limit:** the corrected height is midway between the closest surfaces above and
+below the measured heights that obey the limit. Both are found with Dijkstra's
+algorithm. 22% of open points moved more than 2 m from the survey, 90% are within 8 m,
+and the largest change is 39 m. Survey heights are kept in the file.
+
+**Mine layer:**
+- Crusher (approximate): on a truck loop at the pit end of the mapped ore conveyor. The
+  Mining History Association's 2024 Bingham Canyon guide says the crusher moved to
+  this area in 2021.
+- Waste dump (approximate) and shovels (assumed): chosen from a USGS aerial photo.
+
+**Files:** added `tools/build_bingham.py`, `harp/data/bingham.json`,
+`tests/test_bingham.py`. Changed `README.md` (map licence) and `.gitignore`
+(download cache).
+
+**Commands and results:** `python tools/build_bingham.py` built the map.
+`python -m pytest -v`: 29 passed.
+
+**Known limits:**
+- The mine uses trucks of about 360 tons (same guide). A Cat 777 is much smaller.
+- Because open roads are limited to 12%, two machines whose limits are both above 12%
+  can use the same roads on this map.
+- Route choice is limited. On each trip, between 5 and 15 of its roads can be closed
+  with another way still open, and many of those detours are short. Savings may be
+  small and will be reported as measured.
+
+**Open questions:**
+- Each machine needs its own gradient limit. Rough hand figures for the Cat 777 on
+  firm dry earth are about 35%, both empty and loaded, and 25 to 29% when wet. That is
+  what it could physically climb, not a safe working limit. To be decided in task 4.
+- Surface, speed limits and exact shovel positions remain assumptions.

@@ -343,3 +343,61 @@ steady climbing speed, downhill gear, speeding up, stopping and constant speed.
 - Bends, gear-change pauses and the extra effort to spin up wheels are left out, so
   times are probably a little short.
 - The retarder chart is for sea level and 32 C.
+
+---
+
+## 2026-12-29: Task 6, comparison with published travel times
+
+### Rules, written before running the comparison
+**Source:** J. L. Perdomo's thesis, Table 6.4: four short roads for a Cat 777, timed by
+TALPAC (commercial software), VehSim (Caterpillar's older software) and the thesis's
+own model.
+
+**Pass mark, set by the owner:** HARP within 15%, on each road.
+
+**Compared with TALPAC.** The thesis's chart (Figure 6.6) shows its own model reaching
+62 km/h in about 45 m. That needs about 4,300 kW for our loaded truck, against 704 kW
+from the engine, so it is not physically possible. TALPAC takes about 220 m, which is
+possible. Differences from the other two are reported but are not the pass mark.
+
+**Settings:**
+- Loaded truck. The thesis does not say. On road 1, 200 m at 10% takes a loaded truck
+  about 0.9 min at its steady speed, so 1.65 min in total fits loaded, not empty.
+- Starts from rest and does not stop at the end, as the chart shows.
+- Effective grade is entered as the gradient, with rolling resistance zero.
+- Braking 0.417 m/s2, the value the thesis gives for TALPAC.
+- Speed limits on road 3 of 62, 60 and 65 km/h, read from the chart. The thesis does not
+  give them for the other roads, so only the truck's own limits apply there.
+
+### Results: 3 of 4 roads pass
+
+| Road | HARP (min) | TALPAC | VehSim | Thesis model | Against TALPAC |
+|---|---|---|---|---|---|
+| 1: 200 m at 10%, 500 m flat | 1.63 | 1.65 | 0.91 | 1.58 | -1%, pass |
+| 2: 300 m at -5%, 400 m flat | 0.85 | 1.04 | 0.99 | 1.00 | **-18%, fail** |
+| 3: 400 m at -3%, 200 m at 2%, 300 m at -2% | 1.01 | 1.00 | 1.15 | 0.95 | +1%, pass |
+| 4: 200 m at 3%, 300 m at -3%, 200 m at 4% | 1.01 | 1.02 | 1.17 | 0.96 | -1%, pass |
+
+Against VehSim the differences are +79%, -14%, -12% and -14%. Against the thesis's own
+model they are +3%, -15%, +7% and +5%. The assumption that the truck was loaded was
+also checked: run empty, HARP is 6% to 42% below TALPAC.
+
+**Road 2:** the loaded truck needs 8.22 t of retarder force and gear 6 holds 8.4 t, so
+HARP only just allows 49.4 km/h. One gear lower (36.8 km/h) would give 1.01 min, 2%
+below TALPAC. The thesis used an older 777, so a slightly weaker retarder or heavier
+truck is a likely cause. A lower speed limit on the flat part would also explain it.
+The thesis does not give enough detail to tell. The model was **not** changed.
+
+**What this shows:** climbing, flat running and mixed roads agree closely with TALPAC.
+Steep downhill speeds are not confirmed, and can jump by a whole gear when the load is
+close to a gear's limit.
+
+**What it does not show:** this compares HARP with other software on four short roads,
+not with real trucks. HARP stays a prototype.
+
+**Files:** added `tests/test_thesis.py`. Road 2 is marked as a known failure, so the
+tests will report it if that ever changes.
+
+**Thesis link:** https://vtechworks.lib.vt.edu/items/5853afaf-6718-4d5b-852a-1e8bedca66c2
+
+**Commands and results:** `python -m pytest -q`: 100 passed, 1 expected failure (road 2).

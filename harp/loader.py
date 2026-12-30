@@ -190,7 +190,8 @@ def read_harp(data):
     if problems:
         raise MapError(problems)
     return Network(str(data.get("name", "Unnamed map")), junctions, roads, places, speed_limit, traction,
-                   str(data.get("licence") or ""), [str(a) for a in assumptions] if isinstance(assumptions, list) else [])
+                   str(data.get("licence") or ""), str(data.get("ground") or ""),
+                   [str(a) for a in assumptions] if isinstance(assumptions, list) else [])
 
 
 def read_design(corners, points):
@@ -214,6 +215,7 @@ def to_harp(network):
     return {
         "name": network.name,
         "licence": network.licence,
+        "ground": network.ground,
         "assumptions": network.assumptions,
         "speed_limit_kmh": network.speed_limit_kmh,
         "traction": network.traction,

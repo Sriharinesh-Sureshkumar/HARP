@@ -315,3 +315,9 @@ def test_width_does_not_change_travel_times():
         return fastest.seconds, fastest.metres
 
     assert plan(None) == plan(8) == plan(60)
+
+
+def test_a_copy_of_bingham_still_says_which_ground_it_has():
+    copy = read_harp(json.loads(json.dumps(to_harp(load_bingham()))))
+    assert copy.ground == "bingham"
+    assert read_harp(square()).ground == ""

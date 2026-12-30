@@ -164,7 +164,9 @@ button.place { padding: 0 0 8px; background: none; border: 0; line-height: inher
 .view-controls {
   position: absolute; right: 1rem; bottom: 1rem; z-index: 1000; display: grid; gap: 0.3rem; width: 17rem; padding: 0.6rem 0.8rem; font-size: 0.85rem;
   background: rgb(246 248 247 / 0.94); border: 1px solid var(--line); border-radius: 4px;
+  max-height: calc(100% - 9rem); overflow-y: auto; /* never over the zoom buttons */
 }
+.view-controls details p { margin-top: 0.3rem; }
 .view-controls input[type="range"] { min-height: 1.5rem; padding: 0; border: 0; background: none; accent-color: var(--ink); }
 .view-controls .quiet-button { min-height: 1.75rem; }
 .view-help-touch { display: none; }

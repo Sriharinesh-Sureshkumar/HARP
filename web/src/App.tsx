@@ -6,6 +6,7 @@ import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRan
 import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
+import type { GroundLook } from "./groundview";
 import { widthOf } from "./width";
 
 // The 3D library is large, so it is only fetched when someone asks for 3D.
@@ -80,6 +81,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [selection, setSelection] = useState<Selection>(null);
   const [in3D, setIn3D] = useState(false);
   const [realRoads, setRealRoads] = useState(false);
+  const [ground, setGround] = useState<GroundLook | null>(null); // null: not chosen yet
   const [plan, setPlan] = useState<Plan | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -304,6 +306,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
           <Suspense fallback={<p className="view-message" role="status">Opening the 3D view…</p>}>
             <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={editing ? null : plan} closed={closed}
               real={realRoads} onReal={setRealRoads}
+              look={ground ?? (realRoads ? "photo" : "none")} onLook={setGround}
               start={start} end={end} selectedRoad={selectedRoad}
               onRoad={(id) => setSelection({ kind: "road", id })}
               onPlace={(id) => setSelection({ kind: "place", id })} />

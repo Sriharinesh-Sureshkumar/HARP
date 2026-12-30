@@ -60,6 +60,7 @@ class Network:
     speed_limit_kmh: float = SPEED_LIMIT_KMH  # for roads without their own limit
     traction: float = TRACTION  # tyre grip, 0 to 1
     licence: str = ""  # who to credit for the map data
+    ground: str = ""  # which ground the website can draw around the roads, such as "bingham"
     assumptions: list = field(default_factory=list)  # sentences to show beside results
     rolling_percent: dict = field(default_factory=lambda: dict(ROLLING_PERCENT))  # for each surface
 

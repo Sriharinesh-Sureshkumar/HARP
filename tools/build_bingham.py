@@ -1,10 +1,11 @@
 """Build harp/data/bingham.json from public data.
 
 Roads:   OpenStreetMap as it was on 1 July 2023.
-Heights: USGS 3DEP 1 m survey, flown 7 October to 5 November 2023.
+Heights: USGS 3DEP 1 m surveys. The newest one (autumn 2023) has a hole over the pit, which the
+server fills from the summer of 2018. 78% of the open road points have 2018 heights.
 
-The two dates are close on purpose. Pits change shape as they are dug, so newer
-roads do not match these heights.
+The roads are therefore about five years newer than the heights in the pit. Pits change shape
+as they are dug, which is one likely reason for the steep places corrected in step 4.
 
 Steps:
 1. Keep the largest connected road network and split it at junctions.
@@ -311,13 +312,17 @@ def main():
     data = {
         "name": "Bingham Canyon, Utah (prototype map)",
         "licence": "Open Database Licence (ODbL) 1.0. Contains road data (c) OpenStreetMap contributors.",
+        "ground": "bingham",
         "sources": {
             "roads": {"title": "OpenStreetMap", "as_of": ROAD_DATE[:10], "url": "https://www.openstreetmap.org/copyright"},
-            "heights": {"title": "USGS 3DEP 1 m, project UT_2023SaltLakeCo_C24", "surveyed": "2023-10-07 to 2023-11-05",
+            "heights": {"title": "USGS 3DEP 1 m, projects UT_Central_QL2_2018, UT_Central_Ql2_TL_2018 and UT_2023SaltLakeCo_C24",
+                        "surveyed": "2018-06-05 to 2018-09-03 in and west of the pit (78% of open road points), "
+                                    "2023-10-07 to 2023-11-05 east of it",
                         "url": "https://www.sciencebase.gov/catalog/item/69670aadd4be02602c25697f"},
         },
         "assumptions": [
             f"Open-road gradients are limited to {MAX_GRADIENT:.0%}. The survey height is kept beside each height used.",
+            "Heights in the pit are from 2018, but the roads are from 2023, so some roads may not match the ground.",
             "Every road has surface B from surfaces.json: firm, maintained dirt.",
             "Shovel positions are assumed. Crusher and dump positions are approximate.",
         ],

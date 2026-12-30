@@ -1,6 +1,7 @@
 {
   "name": "Bingham Canyon, Utah (prototype map)",
   "licence": "Open Database Licence (ODbL) 1.0. Contains road data (c) OpenStreetMap contributors.",
+  "ground": "bingham",
   "sources": {
     "roads": {
       "title": "OpenStreetMap",
@@ -8,13 +9,14 @@
       "url": "https://www.openstreetmap.org/copyright"
     },
     "heights": {
-      "title": "USGS 3DEP 1 m, project UT_2023SaltLakeCo_C24",
-      "surveyed": "2023-10-07 to 2023-11-05",
+      "title": "USGS 3DEP 1 m, projects UT_Central_QL2_2018, UT_Central_Ql2_TL_2018 and UT_2023SaltLakeCo_C24",
+      "surveyed": "2018-06-05 to 2018-09-03 in and west of the pit (78% of open road points), 2023-10-07 to 2023-11-05 east of it",
       "url": "https://www.sciencebase.gov/catalog/item/69670aadd4be02602c25697f"
     }
   },
   "assumptions": [
     "Open-road gradients are limited to 12%. The survey height is kept beside each height used.",
+    "Heights in the pit are from 2018, but the roads are from 2023, so some roads may not match the ground.",
     "Every road has surface B from surfaces.json: firm, maintained dirt.",
     "Shovel positions are assumed. Crusher and dump positions are approximate."
   ],

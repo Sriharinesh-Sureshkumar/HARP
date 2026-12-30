@@ -40,6 +40,7 @@ export interface MineMap {
   places: Place[];
   speed_limit_kmh?: number;
   licence?: string;
+  ground?: string; // "bingham" when the 3D view can show the ground there
   assumptions?: string[];
   point_columns?: string[];
 }

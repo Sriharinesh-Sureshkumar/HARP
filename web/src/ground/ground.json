@@ -1,0 +1,28 @@
+{
+  "west": -3750,
+  "north": 3780,
+  "tile_m": 640,
+  "across": 14,
+  "down": 11,
+  "lowest_m": 1264.119,
+  "step_m": 0.1,
+  "sources": {
+    "heights": [
+      {
+        "title": "USGS 3DEP 1 m, project UT_2023SaltLakeCo_C24",
+        "surveyed": "2023-10-07 to 2023-11-05",
+        "covers": "east of the pit"
+      },
+      {
+        "title": "USGS 3DEP 1 m, projects UT_Central_QL2_2018 and UT_Central_Ql2_TL_2018",
+        "surveyed": "2018-06-05 to 2018-09-03",
+        "covers": "the pit and the land west of it"
+      }
+    ],
+    "photo": {
+      "title": "USDA National Agriculture Imagery Program (NAIP)",
+      "taken": "2018-09-09 and 2018-09-18",
+      "url": "https://planetarycomputer.microsoft.com/dataset/naip"
+    }
+  }
+}

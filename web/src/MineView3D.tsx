@@ -7,9 +7,11 @@ import type { MineMap, Plan, Point } from "./api";
 import { distance, HEIGHT_COLOURS, heightRange, placeName } from "./format";
 import {
   addArrow, addDisc, addRibbon, boundsOf, centreOf, cornersAt, emptyShape, fitDistance, gridStep, postTops, toWorld,
-  type Shape3, type Spot3,
+  type Centre, type Shape3, type Spot3,
 } from "./roads3d";
 import { addPatch, addSides, addSurface, emptyMesh, gravel, joinedSteps, roadLine, surfaceFinder, type Mesh3 } from "./realroads";
+import { sightMeets, slowWatcher, heightAt, type Detail, type Ground, type Light } from "./ground";
+import { deviceDetail, groundMesh, loadPhoto, makeGround, type GroundLook, type GroundMesh } from "./groundview";
 import { BERM, ruleWidth, TRUCK_WIDTH_M, widthOf } from "./width";
 
 interface Props {
@@ -18,6 +20,8 @@ interface Props {
   editing: boolean;
   real: boolean; // roads at true width with gravel and berms, not coloured strips
   onReal: (real: boolean) => void;
+  look: GroundLook;
+  onLook: (look: GroundLook) => void;
   plan: Plan | null;
   closed: string[];
   start: string;
@@ -31,8 +35,12 @@ const ROAD_PX = 5; // how wide a road looks at the middle of the view
 const LEAST_WIDTH_M = 10; // close up, roads stop getting thinner than this
 const LEAST_ROUTE_M = 4; // on a realistic road the route is a stripe, so that the road still shows
 const ZOOM_PX = 120; // zooming goes to a road this close to the mouse, not to the ground far below it
+const EYE_M = 6; // the viewer stays at least this far above the ground
 const CLICK_PX = 12;
 const MOST_STRETCH = 5;
+const TRIANGLE_PX = 4; // the most a ground triangle covers on the screen, until drawing gets slow
+const ROUGHEST_PX = 32;
+const BLOCKED_ROAD_M = 4; // assumed: how wide the ground is levelled for roads that trucks do not use
 const VIEW_ANGLE = 40; // degrees, top to bottom
 const FROM_SOUTH = new THREE.Vector3(0, Math.sin(0.6), Math.cos(0.6)); // looking north, 34 degrees down
 const FROM_ABOVE = new THREE.Vector3(0, 1, 0.001); // not exactly above, so that north stays at the top
@@ -43,6 +51,14 @@ const plain = (hex: string) => {
   return () => colour;
 };
 
+// Light from the south-west and above, so that berms and pit steps have a bright and a dark side.
+const [SUN, SKY, SOIL] = ["#fff4e0", "#eef4f7", "#8c8272"];
+const [SUN_LIGHT, SKY_LIGHT] = [2.2, 1.7];
+const SUN_FROM: Spot3 = [-0.6, 0.8, 0.5];
+const bright = (hex: string, light: number) => rgb(hex).map((part) => (part * light) / Math.PI) as Spot3; // as three.js counts light
+/** The same light for the ground, whose picture is painted beforehand. */
+const LIGHT: Light = { from: SUN_FROM, sun: bright(SUN, SUN_LIGHT), sky: bright(SKY, SKY_LIGHT), soil: bright(SOIL, SKY_LIGHT) };
+
 /** Everything that lives outside React: the picture, the camera and the things drawn in it. */
 interface Stage {
   world: THREE.Group; // what the height stretch acts on
@@ -52,12 +68,15 @@ interface Stage {
   setDepth: (metres: number) => void; // how far away the thing being looked at is
   turnNorth: () => void;
   stretch: (times: number) => void;
+  setGround: (ground: Ground | null, mesh: GroundMesh | null) => void;
+  detail: Detail; // the finest ground for this device
+  lift: { flat: THREE.IUniform<number>; real: THREE.IUniform<number> }; // see liftTowardsEye
   add: (shape: Shape3, least?: number) => () => void; // "least" is the least width in metres. Returns how to remove it
   camera: THREE.PerspectiveCamera;
   canvas: HTMLCanvasElement;
 }
 
-export default function MineView3D({ mine, own, editing, real, onReal, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
+export default function MineView3D({ mine, own, editing, real, onReal, look: wanted, onLook, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const north = useRef<HTMLSpanElement>(null);
   const [stage, setStage] = useState<Stage | null>(null);
@@ -65,21 +84,88 @@ export default function MineView3D({ mine, own, editing, real, onReal, plan, clo
   const [stretch, setStretch] = useState(1);
   const [centre] = useState(() => centreOf(mine.roads)); // stays put, so that edits do not move the view
   const [step, setStep] = useState(0);
+  const [notesOpen] = useState(() => window.matchMedia("(min-width: 761px)").matches); // on a phone they would cover the view
+  const look: GroundLook = mine.ground === "bingham" ? wanted : "none";
+  const grounded = look !== "none";
+  const [mesh, setMesh] = useState<{ mesh: GroundMesh; detail: Detail } | null>(null);
+  const [groundNote, setGroundNote] = useState<"loading" | "failed" | null>(null);
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const [tries, setTries] = useState(0);
+  const [heaviest, setHeaviest] = useState<Detail>(5); // made lighter when the graphics chip gives up
   const latest = useRef({ mine, onRoad, onPlace, editing });
   latest.current = { mine, onRoad, onPlace, editing };
+  const groundNow = useRef<Ground | null>(null);
 
   useEffect(() => {
     try {
-      const made = makeStage(box.current!, () => openRoads(latest.current.mine).map((r) => r.points.map((p) => toWorld(p, centre))),
-        (turn) => { if (north.current) north.current.style.transform = `rotate(${turn}rad)`; });
+      const made = makeStage(box.current!, () => centre, () => openRoads(latest.current.mine).map((r) => r.points.map((p) => toWorld(p, centre))),
+        (turn) => { if (north.current) north.current.style.transform = `rotate(${turn}rad)`; },
+        () => setHeaviest((now) => (now === 5 ? 10 : 20)));
       setStage(made.stage);
       return made.remove;
     } catch {
       setBroken(true); // no graphics support
     }
-  }, []);
+  }, [heaviest]);
 
   useEffect(() => stage?.stretch(stretch), [stage, stretch]);
+
+  // The ground: a light version first, then the finest one this device should have.
+  useEffect(() => {
+    if (!stage || !grounded) return;
+    const stop = new AbortController();
+    let shown: GroundMesh | null = null;
+    const finest = Math.max(stage.detail, heaviest) as Detail;
+    const roads = mine.roads.map((road) => ({ points: road.points, width: road.blocked ? BLOCKED_ROAD_M : widthOf(road) }));
+    const show = async (detail: Detail) => {
+      const made = await makeGround({ detail, roads, centre, flat: rgb("#cdbb98"), steep: rgb("#86714f"), light: LIGHT }, stop.signal);
+      if (stop.signal.aborted) return;
+      const old = shown;
+      shown = groundMesh(made);
+      stage.world.add(shown.group);
+      groundNow.current = made.ground;
+      stage.setGround(made.ground, shown);
+      setMesh({ mesh: shown, detail });
+      old?.remove();
+    };
+    setGroundNote("loading");
+    (async () => {
+      await show(20);
+      if (finest < 20) await show(finest).catch(() => undefined); // the light ground stays
+    })()
+      .then(() => stop.signal.aborted || setGroundNote(null))
+      .catch(() => stop.signal.aborted || setGroundNote("failed"));
+    return () => {
+      stop.abort();
+      groundNow.current = null;
+      stage.setGround(null, null);
+      shown?.remove();
+      setMesh(null);
+      setGroundNote(null);
+      stage.draw();
+    };
+  }, [stage, grounded, mine, tries]);
+
+  // Earth colours or the photo. The photo is downloaded only when it is chosen.
+  useEffect(() => {
+    if (!stage || !mesh) return;
+    let gone = false;
+    let photo: THREE.Texture | null = null;
+    setPhotoFailed(false);
+    if (look === "photo")
+      loadPhoto(mesh.detail).then((loaded) => {
+        if (gone) return loaded.dispose();
+        photo = loaded;
+        mesh.mesh.wear(loaded);
+        stage.draw();
+      }).catch(() => gone || setPhotoFailed(true));
+    stage.draw();
+    return () => {
+      gone = true;
+      mesh.mesh.wear(null);
+      photo?.dispose();
+    };
+  }, [stage, mesh, look]);
 
   // Roads, posts and the grid below them.
   useEffect(() => {
@@ -121,13 +207,12 @@ export default function MineView3D({ mine, own, editing, real, onReal, plan, clo
     for (let x = west; x <= east + 1e-6; x += squares) grid.push(x, floor, far, x, floor, near);
     for (let z = far; z <= near + 1e-6; z += squares) grid.push(west, floor, z, east, floor, z);
 
-    const removals = [
-      addLines(stage.world, grid, "#c9d3d2"), stage.add(shadows), addLines(stage.world, posts, real ? "#c9cbc2" : "#b3c0c1"), stage.add(roads),
-    ];
-    if (real) removals.push(addRealRoads(stage.world, mine, lines, shut));
+    const removals = [stage.add(roads)];
+    if (!mesh) removals.push(addLines(stage.world, grid, "#c9d3d2"), stage.add(shadows), addLines(stage.world, posts, real ? "#c9cbc2" : "#b3c0c1"));
+    if (real) removals.push(addRealRoads(stage, mine, lines, shut));
     stage.draw();
     return () => removals.forEach((remove) => remove());
-  }, [stage, mine, closed, selectedRoad, real]);
+  }, [stage, mine, closed, selectedRoad, real, mesh === null]);
 
   useEffect(() => {
     if (!stage || !plan) return;
@@ -172,7 +257,9 @@ export default function MineView3D({ mine, own, editing, real, onReal, plan, clo
   const aim = (x: number, y: number) => {
     if (!stage) return;
     const road = roadAt(stage, latest.current.mine, (p) => toWorld(p, centre), x, y, ZOOM_PX);
-    if (road) stage.setDepth(road.depth);
+    const spot = groundNow.current ? groundDepth(stage, groundNow.current, centre, x, y) : null;
+    const depth = spot ?? road?.depth;
+    if (depth !== undefined) stage.setDepth(depth);
   };
   const zoom = (times: number) => {
     if (!stage) return;
@@ -237,6 +324,22 @@ export default function MineView3D({ mine, own, editing, real, onReal, plan, clo
             </label>
           ))}
         </fieldset>
+        {mine.ground === "bingham" && (
+          <fieldset className="choices">
+            <legend>Ground</legend>
+            {(["none", "earth", "photo"] as const).map((choice) => (
+              <label key={choice}>
+                <input type="radio" name="ground-look" checked={look === choice} onChange={() => onLook(choice)} />
+                <span>{choice === "none" ? "None" : choice === "earth" ? "Earth" : "Photo"}</span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        <div aria-live="polite">
+          {groundNote === "loading" && <p>{mesh ? "Adding more detail…" : "Loading the ground…"}</p>}
+          {groundNote === "failed" && <p>The ground could not be loaded. <button className="quiet-button" onClick={() => setTries(tries + 1)}>Try again</button></p>}
+          {photoFailed && <p>The photo could not be loaded, so earth colours are shown.</p>}
+        </div>
         <label>
           Height stretch: {stretch === 1 ? "none" : `${stretch} times`}
           <input type="range" min={1} max={MOST_STRETCH} step={0.5} value={stretch} onChange={(event) => setStretch(Number(event.target.value))} />
@@ -245,10 +348,14 @@ export default function MineView3D({ mine, own, editing, real, onReal, plan, clo
           <button className="quiet-button" onClick={() => stage?.look(FROM_SOUTH)}>Reset view</button>
           <button className="quiet-button" onClick={() => stage?.look(FROM_ABOVE)}>From above</button>
         </div>
-        {step > 0 && <p>Grid squares are {distance(step)}. {!real && "Road width is not to scale."}</p>}
-        {real && step > 0 && <p>{widthNote(mine)}</p>}
-        <p className="view-help">Drag to turn, right-drag to move, scroll to zoom.</p>
-        <p className="view-help-touch">Drag to turn. Use two fingers to move and zoom.</p>
+        <details open={notesOpen}>
+          <summary>About this view</summary>
+          {step > 0 && !(mesh && real) && <p>{!mesh && `Grid squares are ${distance(step)}. `}{!real && "Road width is not to scale."}</p>}
+          {mesh && <p>Ground heights are every {mesh.detail} m, from 2018 in the pit and 2023 east of it. Ground beside roads is reshaped to meet them.{look === "photo" && !photoFailed && " Photo: USDA, September 2018."}</p>}
+          {real && step > 0 && <p>{widthNote(mine)}</p>}
+          <p className="view-help">Drag to turn, right-drag to move, scroll to zoom.</p>
+          <p className="view-help-touch">Drag to turn. Use two fingers to move and zoom.</p>
+        </details>
         {!own && (
           <p>
             Roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Heights: USGS 3DEP
@@ -273,7 +380,7 @@ const openRoads = (mine: MineMap) => {
   return open.length ? open : mine.roads;
 };
 
-function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radians: number) => void): { stage: Stage; remove: () => void } {
+function makeStage(box: HTMLDivElement, centreNow: () => Centre, linesNow: () => Spot3[][], onTurn: (radians: number) => void, onLost: () => void): { stage: Stage; remove: () => void } {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
   renderer.setClearColor("#dfe5e4");
@@ -290,14 +397,19 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
   controls.maxPolarAngle = Math.PI * 0.49; // never from under the ground
   controls.minDistance = 40;
   controls.zoomToCursor = true;
+  // A weak graphics chip can run out of memory. The view then starts again with lighter ground.
+  const lost = (event: Event) => {
+    event.preventDefault();
+    onLost();
+  };
+  canvas.addEventListener("webglcontextlost", lost);
   canvas.tabIndex = 0; // arrow keys move, and shift with an arrow key turns
   canvas.setAttribute("aria-label", "Arrow keys move the view. Hold Shift to turn it.");
   controls.listenToKeyEvents(canvas);
 
-  // Light from the south-west and above, so that berms have a bright and a dark side.
-  const sun = new THREE.DirectionalLight("#fff4e0", 2.2);
-  sun.position.set(-0.6, 0.8, 0.5);
-  scene.add(sun, new THREE.HemisphereLight("#eef4f7", "#8c8272", 1.7));
+  const sun = new THREE.DirectionalLight(SUN, SUN_LIGHT);
+  sun.position.set(...SUN_FROM);
+  scene.add(sun, new THREE.HemisphereLight(SKY, SOIL, SKY_LIGHT));
 
   type Entry = { shape: Shape3; geometry: THREE.BufferGeometry; least: number };
   const shapes = new Set<Entry>();
@@ -310,18 +422,44 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
     (geometry.getAttribute("position") as THREE.BufferAttribute).copyArray(cornersAt(shape, Math.max(least, pixels))).needsUpdate = true;
   };
 
+  let ground: Ground | null = null;
+  let mesh: GroundMesh | null = null;
+  let trianglePx = TRIANGLE_PX;
+  let isSlow = slowWatcher();
+  const lift = { flat: { value: 0 }, real: { value: 0 } };
+
+  /** The ground's height below the viewer, in the picture's own metres. */
+  const groundBelow = () => {
+    if (!ground) return null;
+    const centre = centreNow();
+    const height = heightAt(ground, camera.position.x + centre.x, centre.y - camera.position.z);
+    return height === null ? null : (height - centre.height) * world.scale.y;
+  };
+
   // Draws only when something changed, to spare the battery.
   const draw = () => {
-    waiting ||= requestAnimationFrame(() => {
+    waiting ||= requestAnimationFrame((now) => {
       waiting = 0;
+      // Nothing nearer than "near" is drawn, so the viewer must stay well above that or the ground is cut open.
+      camera.near = camera.position.distanceTo(controls.target) / 100;
+      const [below, room] = [groundBelow(), Math.max(EYE_M, 3 * camera.near)];
+      if (below !== null && camera.position.y < below + room) {
+        camera.position.y = below + room;
+        camera.lookAt(controls.target);
+      }
       const away = camera.position.distanceTo(controls.target);
-      camera.near = away / 100;
-      camera.far = away * 20;
+      camera.far = Math.max(away * 20, ground ? 30000 : 0);
       camera.updateProjectionMatrix();
       const wanted = (ROAD_PX * 2 * away * tanY) / height;
       if (Math.abs(wanted - pixels) > pixels * 0.03) {
         pixels = wanted;
         shapes.forEach(fitWidth);
+      }
+      lift.flat.value = ground ? 3 + 1.5 * wanted : 0;
+      lift.real.value = ground ? 0.3 * wanted : 0;
+      if (mesh) {
+        if (isSlow(now)) trianglePx = Math.min(ROUGHEST_PX, trianglePx * 2);
+        mesh.refresh(camera, world.scale.y, height / (2 * tanY), trianglePx);
       }
       onTurn(controls.getAzimuthalAngle());
       renderer.render(scene, camera);
@@ -361,7 +499,14 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
   resize.observe(box);
 
   const stage: Stage = {
-    world, draw, look, camera, canvas,
+    world, draw, look, camera, canvas, lift,
+    detail: deviceDetail(renderer),
+    setGround: (newGround, newMesh) => {
+      [ground, mesh] = [newGround, newMesh];
+      trianglePx = TRIANGLE_PX;
+      isSlow = slowWatcher();
+      draw();
+    },
     zoom: (times) => {
       const line = camera.position.clone().sub(controls.target);
       line.setLength(THREE.MathUtils.clamp(line.length() * times, controls.minDistance, controls.maxDistance));
@@ -396,6 +541,7 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
       geometry.setAttribute("color", new THREE.Float32BufferAttribute(shape.colour, 3));
       geometry.setIndex(shape.index);
       const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+      liftTowardsEye(material, lift.flat);
       const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false; // its size changes with the zoom
       const entry = { shape, geometry, least };
@@ -414,11 +560,24 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
     cancelAnimationFrame(waiting);
     resize.disconnect();
     controls.dispose();
+    canvas.removeEventListener("webglcontextlost", lost);
     renderer.dispose();
     renderer.forceContextLoss(); // browsers allow only a few 3D pictures at once
     box.replaceChildren();
   };
   return { stage, remove };
+}
+
+/**
+ * Moves a shape some metres straight towards the viewer. It looks the same, but the ground no longer
+ * covers it where a wide line on a slope would dip in. A real hill in front still hides it.
+ */
+function liftTowardsEye(material: THREE.Material, metres: THREE.IUniform<number>): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.lift = metres;
+    shader.vertexShader = "uniform float lift;\n" + shader.vertexShader.replace("#include <project_vertex>",
+      "#include <project_vertex>\n  gl_Position = projectionMatrix * vec4(mvPosition.xyz * max(0.5, 1.0 - lift / length(mvPosition.xyz)), 1.0);");
+  };
 }
 
 function addLines(world: THREE.Group, corners: number[], colour: string): () => void {
@@ -434,7 +593,7 @@ function addLines(world: THREE.Group, corners: number[], colour: string): () => 
 }
 
 /** Every road for trucks at its true width. Returns how to remove them. */
-function addRealRoads(world: THREE.Group, mine: MineMap, lines: Map<string, Spot3[]>, shut: Set<string>): () => void {
+function addRealRoads(stage: Stage, mine: MineMap, lines: Map<string, Spot3[]>, shut: Set<string>): () => void {
   const open = mine.roads.filter((road) => !road.blocked);
   const roadLines = new Map(open.map((road) => [road.id, roadLine(lines.get(road.id)!)]));
   const ends = new Map<string, { id: string; next: Spot3 }[]>(); // the roads at each junction, and their next point
@@ -467,10 +626,10 @@ function addRealRoads(world: THREE.Group, mine: MineMap, lines: Map<string, Spot
   // Wheel paths for a truck in the middle of each lane, at the widths the rule gives.
   const wheel = (TRUCK_WIDTH_M * 0.33) / ruleWidth(false); // assumed: how far the wheels are from the truck's middle
   const removals = [
-    addMesh(world, oneLane, gravelPicture([0.5 - wheel * 1.75, 0.5 + wheel * 1.75], 0.08)),
-    addMesh(world, twoLanes, gravelPicture([0.25 - wheel, 0.25 + wheel, 0.75 - wheel, 0.75 + wheel], 0.045)),
-    addMesh(world, patches, gravelPicture([], 1)),
-    addMesh(world, earth, null),
+    addMesh(stage, oneLane, gravelPicture([0.5 - wheel * 1.75, 0.5 + wheel * 1.75], 0.08)),
+    addMesh(stage, twoLanes, gravelPicture([0.25 - wheel, 0.25 + wheel, 0.75 - wheel, 0.75 + wheel], 0.045)),
+    addMesh(stage, patches, gravelPicture([], 1)),
+    addMesh(stage, earth, null),
   ];
   return () => removals.forEach((remove) => remove());
 }
@@ -491,7 +650,7 @@ function gravelPicture(tracks: number[], trackWidth: number): THREE.Texture {
   return picture;
 }
 
-function addMesh(world: THREE.Group, mesh: Mesh3, picture: THREE.Texture | null): () => void {
+function addMesh({ world, lift }: Stage, mesh: Mesh3, picture: THREE.Texture | null): () => void {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(mesh.at, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(mesh.colour, 3));
@@ -499,6 +658,7 @@ function addMesh(world: THREE.Group, mesh: Mesh3, picture: THREE.Texture | null)
   geometry.setIndex(mesh.index);
   geometry.computeVertexNormals();
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: picture, side: THREE.DoubleSide });
+  liftTowardsEye(material, lift.real);
   const solid = new THREE.Mesh(geometry, material);
   world.add(solid);
   return () => {
@@ -507,6 +667,15 @@ function addMesh(world: THREE.Group, mesh: Mesh3, picture: THREE.Texture | null)
     material.dispose();
     picture?.dispose();
   };
+}
+
+/** How far in front of the viewer the ground is, at a spot on the screen. */
+function groundDepth({ camera, canvas, world }: Stage, ground: Ground, centre: Centre, x: number, y: number): number | null {
+  const sight = new THREE.Vector3((x / canvas.clientWidth) * 2 - 1, 1 - (y / canvas.clientHeight) * 2, 0.5).unproject(camera).sub(camera.position).normalize();
+  const stretch = world.scale.y;
+  const from: Spot3 = [camera.position.x + centre.x, centre.y - camera.position.z, camera.position.y / stretch + centre.height];
+  const away = sightMeets(ground, from, [sight.x, -sight.z, sight.y / stretch], 30000);
+  return away === null ? null : away * sight.dot(camera.getWorldDirection(new THREE.Vector3()));
 }
 
 /** The road drawn closest to a spot on the screen, and how far in front of the viewer it is. Null when none is near. */

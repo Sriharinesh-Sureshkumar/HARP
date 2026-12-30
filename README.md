@@ -42,7 +42,9 @@ your roads and places files together, or draw a map there with "Draw a new map".
 curves of any radius, and exact lengths, directions and slopes. Choose "3D" above the map to see
 any map's roads at their real heights, and "Realistic" there to see gravel roads with safety berms at
 their true width. A road without a width gets the least a Cat 777 needs from a published rule, so
-Bingham Canyon's widths are assumed. You can
+Bingham Canyon's widths are assumed. Bingham Canyon
+also has its real ground, in plain earth colours or with an aerial photo. The pit's heights and photo are
+from 2018, but its roads are from 2023, so the ground beside roads is reshaped to meet them. You can
 also edit any map, including Bingham Canyon, and save it as a file. In the terminal, add `--map roads.csv places.csv` (or `--map my_mine.json`)
 after the start and end of `harp route`. See [examples/README.md](examples/README.md).
 
@@ -79,3 +81,6 @@ The map file `harp/data/bingham.json` is under the
 [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/) instead.
 Its roads are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 and its heights come from the USGS 3D Elevation Program.
+
+The ground files in `web/src/ground` are separate. Heights are from the USGS 3D Elevation Program, and
+photos from the USDA National Agriculture Imagery Program.

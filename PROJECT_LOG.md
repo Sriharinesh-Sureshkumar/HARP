@@ -1131,3 +1131,81 @@ version 2. For other maps, the ground surface is still for later.
 
 **Commands and results:** `python -m pytest -q`: 253 passed, 1 expected failure (road 2).
 `npm test`: 89 passed. `npm run build`: succeeded, with the same size note as Task 18.
+
+## 2026-12-30: Task 20, Bingham's ground in 3D, and a wrong survey date
+
+**Correction to Task 3.** The map said its heights were flown in October and November 2023. That is
+true only east of the pit. The 2023 survey has a hole over the pit, and the USGS map server filled it
+from a survey flown 5 June to 3 September 2018, without saying so.
+- 78% of open road points have 2018 heights, under roads mapped as they were in July 2023.
+- In the 2018 part, 28% of open points were moved more than 2 m by the 12% slope limit. In the 2023
+  part none were. The two parts are also different kinds of ground, so this is strong evidence that
+  the dates are to blame, not proof.
+- No road heights changed, so travel times did not change. The stated sources and assumptions did.
+- Roads from 2018 are not an option: every open road was added to OpenStreetMap after 2018.
+
+**Options and the owner's choices**
+- Detail: heights every 5 m, with lighter versions for weaker devices and a fallback for the website.
+  The other choices were 10 m or 20 m for everyone.
+- Roads that do not fit the ground: shape the ground to the roads and say so on the page. The other
+  choice was to leave roads floating or buried.
+- Look: an aerial photo and plain earth colours, with a switch.
+
+**What was built**
+- Ground 8,960 m by 7,040 m, shown for Bingham Canyon and edited copies of it. Other maps are for v2.
+- A "Ground" switch in 3D: None, Earth or Photo.
+- Everyone gets 20 m ground first. Then computers load 5 m and phones 10 m. Slow connections, data
+  saving and very weak devices stay at 20 m.
+- Total download with the photo: about 5.1 MB, 1.7 MB or 0.4 MB. The files are part of the website, so
+  they do not wait for the API to wake up.
+- Far ground uses fewer triangles, and fewer still if drawing gets slow. The ground is prepared in a
+  background task, so the page does not freeze.
+- If the finer ground fails to load, the light one stays. If the photo fails, earth colours are used.
+  If everything fails, the roads are shown as before, with "Try again".
+
+**How well roads fit the ground, before shaping:** on open roads the height gap is 0.08 m at the
+middle point, 13.2 m or less for 95% of points, and 38.5 m at most. 22% of points are more than 2 m off.
+
+**Sources**
+- Heights, USGS 3DEP 1 m: UT_2023SaltLakeCo_C24 (33.9% of the area), UT_Central_QL2_2018 (58.9%) and
+  UT_Central_Ql2_TL_2018 (6.5%). Two gaps at the north edge, away from roads (0.7%), use the USGS
+  seamless 1/3 arc-second (about 10 m) map. Beside the gaps it is 0.4 m from the 2018 survey at the middle point.
+- Photo: USDA NAIP, 9 and 18 September 2018, chosen to match the pit's heights. USGS lists NAIP as public
+  domain. The site it was downloaded from (Microsoft Planetary Computer) tags the collection
+  "proprietary", so check this again before publishing.
+
+**Assumed, for drawing only:** banks beside roads that reach 12 m plus 1.5 times the height gap, 80 m
+at most, and 4 m of level ground for roads that trucks do not use.
+
+**Problems and fixes**
+- The first ground files mixed surveys: half of the road points were over 5 m off, some over 130 m. A
+  test comparing them with the road heights failed, which led to the wrong date. Heights are now read
+  from the survey files themselves, with a small reader in `tools/survey_tiff.py`.
+- The photo server gives at most 2,048 dots a side, so the first large photo was a stretched small one.
+  It is now fetched in parts.
+- Pit steps far away made false criss-cross patterns. Earth colours are now painted into a picture,
+  which the graphics chip averages properly.
+- With the viewer low down, the nearest ground was cut open. The viewer now stays higher above it.
+- On a phone the notes covered the zoom buttons. They now fold away.
+
+**Checks**
+- The ground agrees with the road heights (tests: middle gap under 0.3 m, 95% under 2 m).
+- At 5, 10 and 20 m, under 1% of open road points are covered by ground after shaping.
+- In the browser: all three grounds with both road styles, close up, 3 times height stretch, an edited
+  Bingham, an own map, a phone-sized screen, and each kind of failed download.
+- On one laptop with built-in graphics and local files: light ground after about 1.0 s, full detail
+  after 2.4 s, and 21 to 27 ms for each picture while turning.
+
+**Not checked:** a real phone, a slow connection, and a graphics chip that runs out of memory.
+
+**Open question:** whether to keep 2023 roads on 2018 pit heights. No matching pair was found, so it is kept
+and labelled for now.
+
+**Files:** added `tools/build_ground.py`, `tools/survey_tiff.py`, `tools/join_photos.ps1`,
+`web/src/ground.ts` and its test, `web/src/groundview.ts`, `web/src/groundworker.ts` and
+`web/src/ground/`. Changed `tools/build_bingham.py`, `harp/data/bingham.json`, `harp/loader.py`,
+`harp/network.py`, `tests/test_maps.py`, `README.md`, and in `web/src`: `App.tsx`, `MineView3D.tsx`,
+`api.ts`, `styles.css`.
+
+**Commands and results:** `python -m pytest -q`: 254 passed, 1 expected failure (road 2).
+`npm test`: 110 passed. `npm run build`: succeeded, with the same size note as Task 18.

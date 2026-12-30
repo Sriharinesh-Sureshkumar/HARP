@@ -12,6 +12,16 @@ export interface Road {
   blocked: string | null; // why nobody may use it
   points: Point[];
   speed_limit_kmh?: number | null;
+  design?: Corner[] | null; // how it was drawn, so it can be changed later. Trucks only use the points
+}
+
+/** A corner of a drawn road. The first and last are its ends. */
+export interface Corner {
+  x: number;
+  y: number;
+  radius: number; // metres, 0 for a sharp corner
+  height: number | null; // null: on an even slope between the heights that are set
+  slope?: number | null; // percent, used in place of a height while drawing
 }
 
 export interface Place {

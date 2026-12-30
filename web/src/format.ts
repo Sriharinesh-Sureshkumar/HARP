@@ -1,3 +1,4 @@
+import { heightsOf, shapeOf, steepestOf } from "./curve";
 import type { Place, Point, Road, RouteResult } from "./api";
 
 /** "shovel_south_low" becomes "Shovel south low". */
@@ -40,7 +41,7 @@ export function compareRoutes(shortest: RouteResult, fastest: RouteResult, same:
   return `The fastest route saves ${duration(saved)} (${percent.toFixed(1)}%) but is ${distance(extra)} longer.`;
 }
 
-export function roadFacts(road: Road): { metres: number; steepest: number } {
+export function roadFacts(road: Pick<Road, "points" | "design">): { metres: number; steepest: number } {
   let metres = 0;
   let steepest = 0;
   for (let i = 1; i < road.points.length; i++) {
@@ -50,6 +51,12 @@ export function roadFacts(road: Road): { metres: number; steepest: number } {
     metres += Math.hypot(flat, bh - ah);
     if (flat > 0) steepest = Math.max(steepest, (Math.abs(bh - ah) / flat) * 100);
   }
+  if (road.design) {
+    // Points are rounded, which can turn a designed 12% into 12.1%. The design itself is exact.
+    const shape = shapeOf(road.design);
+    const heights = heightsOf(road.design, shape);
+    if (heights) steepest = steepestOf(shape, heights);
+  }
   return { metres, steepest };
 }
 
@@ -57,6 +64,13 @@ export function roadFacts(road: Road): { metres: number; steepest: number } {
 export function readHeight(text: string): number | null {
   const value = Number(text);
   return text.trim() && value >= -1000 && value <= 9000 ? value : null;
+}
+
+/** A number in a range. Blank is null, and undefined means the text cannot be used. */
+export function readNumber(text: string, least: number, most: number): number | null | undefined {
+  if (!text.trim()) return null;
+  const value = Number(text);
+  return value >= least && value <= most ? value : undefined;
 }
 
 /** Dark at the bottom of the pit, pale at the top. */

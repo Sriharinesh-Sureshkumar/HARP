@@ -965,3 +965,57 @@ heights (needs an outside service, and the ground may have changed since it was 
 
 **Commands and results:** `npm test`: 45 passed. `npm run build`: succeeded.
 `python -m pytest -q`: 247 passed, 1 expected failure (road 2).
+
+---
+
+## 2026-12-30: Task 17, curves and exact drawing
+
+**Why:** the first drawing tool made only straight pieces with sharp corners, and showed the
+length only after each click.
+
+**Owner's decision:** set a radius at each corner, with straights joined by circular curves.
+Next is a 3D view of the roads. A full 3D model of the mine moves to version 2.
+
+**What was built**
+- Live numbers beside the mouse: length and direction of this piece, total length, and the
+  height and slope once they are known.
+- A typed length, direction or both. Typing one leaves the other to the mouse.
+- A curve radius at each corner. The starting value of 50 m is assumed, not a design standard.
+- The climb set by height or by slope. The other is worked out and shown.
+- A finished road can be reshaped: drag, add or delete corners, change a curve, height or
+  slope, and move a junction with all its roads.
+- Warnings for a curve tighter than 12.65 m (the Cat 777's turning radius, from its
+  specification sheet), a radius that does not fit, and a slope above the limit.
+
+**How it works**
+- A drawn road keeps its design (corners, radii, heights) beside its points. The page turns
+  the design into points at most 5 m apart on curves. HARP plans on the points, as before.
+- A curve too long for its straights is made smaller until it fits.
+- A corner that turns back by 150 degrees or more stays sharp and gives a warning, because one
+  curve there would cut off most of the road. Two corners make a proper turn.
+- Dragging a surveyed road also moves the points between the handles, so it bends.
+- A saved design that does not match its road is ignored, and the points are used.
+
+**Problems and fixes**
+- One curve on a road that turned straight back removed the whole road. Fixed as above.
+- Dragging one of 437 points on a Bingham road made a spike. Nearby points now follow.
+- Designed roads were warned about missing hills on long straights. That warning is now only
+  for roads without a design.
+- Rounding could show a designed 12% slope as 12.1%. The page now reads slope from the design.
+
+**Checks**
+- By hand: 100 m, a 90 degree corner of radius 20 m, then 100 m gives 80 + 31.4 + 80 m.
+- 1,480 roads designed at exactly 12%, with radii from 5 to 300 m: none was over the limit.
+- In the browser: drawing, typed pieces, dragging, undo, planning, and editing Bingham. On a
+  phone screen, only the layout was checked.
+
+**Known limits**
+- Slope changes at a corner are sudden. Real roads round them with vertical curves.
+- Moving a surveyed road keeps its old heights, which may not match the ground there.
+- The tight-curve warning always uses the Cat 777, the only truck so far.
+
+**Files:** added `web/src/curve.ts` and its test. Changed the website, `harp/checker.py`,
+`harp/loader.py`, `harp/network.py`, `tests/test_maps.py` and `README.md`.
+
+**Commands and results:** `python -m pytest -q`: 249 passed, 1 expected failure (road 2).
+`npm test`: 66 passed. `npm run build`: succeeded.

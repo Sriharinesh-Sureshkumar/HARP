@@ -1,7 +1,9 @@
 // The rules for changing a map. Nothing here touches the screen, so it can all be tested.
 // Every change returns a new map and leaves the old one alone, which makes undo simple.
 
-import type { MineMap, Place, Point, Road } from "./api";
+import type { Corner, MineMap, Place, Point, Road } from "./api";
+import { bearing, cutDesign, heightsOf, pointsOf, shapeOf } from "./curve";
+import { readNumber } from "./format";
 
 export const JOIN_M = 0.5; // the same as in harp/network.py: closer than this is the same point
 
@@ -21,28 +23,44 @@ export interface Spot {
 
 export type Tool = "select" | "road" | "place";
 
-/** What the user is in the middle of doing. */
+/** A clicked point of a road being drawn. */
+export type SketchPoint = Spot & Corner;
+
+/** What the user is in the middle of doing. The texts are what is typed in the boxes. */
 export interface Editing {
   tool: Tool;
-  sketch: Spot[]; // the road being drawn
+  sketch: SketchPoint[]; // the road being drawn
   sketchDone: boolean; // drawn, and waiting for its heights
+  radiusText: string; // for the curves being drawn
+  slopeText: string; // for the pieces being drawn. Blank: heights come later
+  lengthText: string; // these two hold the next piece to an exact length or direction
+  directionText: string;
   picked: Spot["on"];
+  corner: number | null; // which corner of the picked road
   placeSpot: Spot | null;
   missed: boolean; // the last click needed a road and there was none
 }
 
 export interface NewRoad {
   id: string;
-  sketch: Spot[];
-  startHeight: number;
-  endHeight: number;
+  sketch: SketchPoint[];
   surface: string;
   oneWay: boolean;
 }
 
-export const beginEditing = (tool: Tool): Editing => ({
-  tool, sketch: [], sketchDone: false, picked: null, placeSpot: null, missed: false,
+export const NORMAL_RADIUS_M = 50; // assumed: a starting value to change, not a design standard
+const MOST_RADIUS_M = 5000;
+export const MOST_SLOPE = 50; // percent, only to catch typing mistakes
+
+export const beginEditing = (tool: Tool, radiusText = String(NORMAL_RADIUS_M)): Editing => ({
+  tool, sketch: [], sketchDone: false, radiusText, slopeText: "", lengthText: "", directionText: "",
+  picked: null, corner: null, placeSpot: null, missed: false,
 });
+
+export const readRadius = (text: string) => readNumber(text, 0, MOST_RADIUS_M);
+export const readSlope = (text: string) => readNumber(text, -MOST_SLOPE, MOST_SLOPE);
+export const readLength = (text: string) => readNumber(text, 1, 20_000);
+export const readDirection = (text: string) => readNumber(text, 0, 360);
 
 export const emptyMap = (): MineMap => ({ name: "My mine", junctions: {}, roads: [], places: [] });
 
@@ -105,16 +123,40 @@ export function snap(map: MineMap, x: number, y: number, reach: number): Spot {
   return { x: round(x), y: round(y), height: null, on: null };
 }
 
+/** Where the next click would land. Typed lengths and directions win over the mouse. */
+export function aim(editing: Editing, map: MineMap, x: number, y: number, reach: number): { spot: Spot; reach: number } {
+  const last = editing.tool === "road" && !editing.sketchDone ? editing.sketch.at(-1) : undefined;
+  const length = readLength(editing.lengthText) ?? null;
+  const direction = readDirection(editing.directionText) ?? null;
+  if (!last || (length === null && direction === null)) return { spot: snap(map, x, y, reach), reach };
+  const [dx, dy] = [x - last.x, y - last.y];
+  const angle = ((direction ?? bearing(dx, dy)) * Math.PI) / 180;
+  const [east, north] = [Math.sin(angle), Math.cos(angle)];
+  const size = length ?? Math.max(0, dx * east + dy * north);
+  return { spot: snap(map, last.x + east * size, last.y + north * size, JOIN_M), reach: JOIN_M };
+}
+
+/** The sketch with one more point. The point before it becomes a corner and gets the curve. */
+export function withPoint(editing: Editing, spot: Spot): SketchPoint[] {
+  const radius = readRadius(editing.radiusText) ?? NORMAL_RADIUS_M;
+  const slope = spot.on || !editing.sketch.length ? null : (readSlope(editing.slopeText) ?? null);
+  const before = editing.sketch.map((p, i, all) => (i > 0 && i === all.length - 1 ? { ...p, radius } : p));
+  return [...before, { ...spot, radius: 0, slope }];
+}
+
 /** What a click does. "reach" is how many metres away still counts as the same spot. */
 export function afterClick(editing: Editing, spot: Spot, reach: number): Editing {
-  if (editing.tool === "select") return { ...editing, picked: spot.on };
+  if (editing.tool === "select") return { ...editing, picked: spot.on, corner: null };
   if (editing.tool === "place") return spot.on ? { ...editing, placeSpot: spot, missed: false } : { ...editing, missed: true };
   if (editing.sketchDone) return editing;
   const { sketch } = editing;
   const last = sketch.at(-1);
   if (last && Math.hypot(spot.x - last.x, spot.y - last.y) <= Math.max(reach, JOIN_M))
     return sketch.length > 1 ? { ...editing, sketchDone: true } : editing; // clicking the last point again finishes
-  return { ...editing, sketch: [...sketch, spot], sketchDone: sketch.length > 0 && spot.on !== null };
+  return {
+    ...editing, sketch: withPoint(editing, spot), sketchDone: sketch.length > 0 && spot.on !== null,
+    lengthText: "", directionText: "",
+  };
 }
 
 function unused(base: string, taken: (id: string) => boolean): string {
@@ -141,9 +183,10 @@ function junctionAt(draft: Draft, x: number, y: number, height: number): { draft
   const first = unused(`${road.id}.`, (id) => hasRoad(map, id));
   const second = unused(`${road.id}.`, (id) => id === first || hasRoad(map, id));
   const apart = (p: Point) => flat(p, cut) > 1e-6;
+  const [designA, designB] = road.design ? cutDesign(road.design, x, y, cut[2]!) : [null, null];
   const parts: Road[] = [
-    { ...road, id: first, to: junction, points: [...road.points.slice(0, after).filter(apart), cut] },
-    { ...road, id: second, from: junction, points: [cut, ...road.points.slice(after).filter(apart)] },
+    { ...road, id: first, to: junction, design: designA, points: [...road.points.slice(0, after).filter(apart), cut] },
+    { ...road, id: second, from: junction, design: designB, points: [cut, ...road.points.slice(after).filter(apart)] },
   ];
   return {
     junction,
@@ -166,20 +209,78 @@ function evenSlope(line: Point[], startHeight: number, endHeight: number): Point
   return line.map((p, i) => [p[0]!, p[1]!, total ? startHeight + ((endHeight - startHeight) * along[i]!) / total : startHeight]);
 }
 
+/** Works out the points of a design. Typed slopes are turned into heights here, and kept as heights. */
+function build(corners: Corner[]): { design: Corner[]; points: Point[] } {
+  const heights = heightsOf(corners, shapeOf(corners));
+  if (!heights) throw new Error("A road needs a height at both ends.");
+  const design = corners.map(({ x, y, radius, height, slope }, i) => ({
+    x, y, radius, height: height === null && slope == null ? null : heights[i]!,
+  }));
+  return { design, points: pointsOf(design, heights) };
+}
+
 export function addRoad(draft: Draft, road: NewRoad): Draft {
-  const first = road.sketch[0]!;
-  const last = road.sketch.at(-1)!;
-  const from = junctionAt(draft, first.x, first.y, road.startHeight);
-  const to = junctionAt(from.draft, last.x, last.y, road.endHeight);
+  const { design } = build(road.sketch);
+  const [first, last] = [design[0]!, design.at(-1)!];
+  const from = junctionAt(draft, first.x, first.y, first.height!);
+  const to = junctionAt(from.draft, last.x, last.y, last.height!);
   const { map, closed } = to.draft;
-  const a = map.junctions[from.junction]!;
-  const b = map.junctions[to.junction]!;
-  const line = [[a.x, a.y], ...road.sketch.slice(1, -1).map((s) => [s.x, s.y]), [b.x, b.y]];
   const made: Road = {
-    id: road.id, name: null, from: from.junction, to: to.junction, one_way: road.oneWay,
-    surface: road.surface, blocked: null, points: evenSlope(line, a.height, b.height),
+    id: road.id, name: null, from: from.junction, to: to.junction, one_way: road.oneWay, surface: road.surface, blocked: null,
+    ...build([{ ...map.junctions[from.junction]!, radius: 0 }, ...design.slice(1, -1), { ...map.junctions[to.junction]!, radius: 0 }]),
   };
   return { closed, map: { ...map, roads: [...map.roads, made] } };
+}
+
+/** The corners of any road. A road that was not drawn here has a sharp corner at every point. */
+export const designOf = (road: Road): Corner[] =>
+  road.design ?? road.points.map((p) => ({ x: p[0]!, y: p[1]!, radius: 0, height: p[2]! }));
+
+function reshape(road: Road, corners: Corner[]): Road {
+  const { design, points } = build(corners);
+  // A surveyed road that is still only points does not need its corners stored as well.
+  const plain = !road.design && design.every((c) => c.radius === 0 && c.height !== null);
+  return { ...road, points, design: plain ? null : design };
+}
+
+/**
+ * Moves a corner. "before" and "after" are the nearest corners that stay still. Those between
+ * them, too close together to show on the map, move part of the way so the road bends smoothly.
+ */
+export function dragCorner(corners: Corner[], index: number, x: number, y: number, before: number, after: number): Corner[] {
+  const [dx, dy] = [x - corners[index]!.x, y - corners[index]!.y];
+  return corners.map((c, i) => {
+    if (i <= before || i >= after) return c;
+    const share = i <= index ? (i - before) / (index - before) : (after - i) / (after - index);
+    return { ...c, x: round(c.x + dx * share), y: round(c.y + dy * share) };
+  });
+}
+
+/** Gives a road new corners. Its ends stay on their junctions. */
+export const setCorners = (draft: Draft, id: string, corners: Corner[]) =>
+  changeRoads(draft, (road) => (road.id === id ? reshape(road, corners) : road));
+
+/** Moves a junction and the ends of its roads. */
+export function moveJunction(draft: Draft, junction: string, x: number, y: number): Draft {
+  const moved = { x: round(x), y: round(y), height: draft.map.junctions[junction]!.height };
+  const { map, closed } = changeRoads(draft, (road) => {
+    if (road.from !== junction && road.to !== junction) return road;
+    const corners = [...designOf(road)];
+    if (road.from === junction) corners[0] = { ...moved, radius: 0 };
+    if (road.to === junction) corners[corners.length - 1] = { ...moved, radius: 0 };
+    return reshape(road, corners);
+  });
+  return { closed, map: { ...map, junctions: { ...map.junctions, [junction]: moved } } };
+}
+
+/** The slope into a corner, in percent, from the last corner whose height or slope was set. */
+export function slopeInto(corners: Corner[], index: number): number | null {
+  const shape = shapeOf(corners);
+  const heights = heightsOf(corners, shape);
+  let before = index - 1;
+  while (before > 0 && corners[before]!.height === null && corners[before]!.slope == null) before--;
+  const metres = shape.corners[index]! - shape.corners[before]!;
+  return heights && metres > 0 ? ((heights[index]! - heights[before]!) / metres) * 100 : null;
 }
 
 /** Drops junctions that no road or place uses. */
@@ -206,7 +307,7 @@ export const setOneWay = (draft: Draft, id: string, one_way: boolean) =>
 
 export const reverseRoad = (draft: Draft, id: string) =>
   changeRoads(draft, (road) =>
-    road.id === id ? { ...road, from: road.to, to: road.from, points: [...road.points].reverse() } : road,
+    road.id === id ? { ...road, from: road.to, to: road.from, points: [...road.points].reverse(), design: road.design ? [...road.design].reverse() : null } : road,
   );
 
 /** Moves a junction up or down. Each road there takes up the change evenly along its length,
@@ -218,7 +319,13 @@ export function setHeight(draft: Draft, junction: string, height: number): Draft
     const startChange = road.from === junction ? height - road.points[0]![2]! : 0;
     const endChange = road.to === junction ? height - road.points.at(-1)![2]! : 0;
     const changes = evenSlope(road.points, startChange, endChange);
-    return { ...road, points: road.points.map((p, i) => [p[0]!, p[1]!, p[2]! + changes[i]![2]!]) };
+    const points = road.points.map((p, i) => [p[0]!, p[1]!, p[2]! + changes[i]![2]!]);
+    if (!road.design) return { ...road, points };
+    const { corners, metres } = shapeOf(road.design);
+    const design = road.design.map((c, i) => ({
+      ...c, height: c.height === null ? null : c.height + startChange + ((endChange - startChange) * corners[i]!) / metres,
+    }));
+    return { ...road, points, design };
   });
   return { closed, map: { ...map, roads, junctions: { ...map.junctions, [junction]: { ...map.junctions[junction]!, height } } } };
 }
@@ -234,8 +341,8 @@ export const removePlace = ({ map, closed }: Draft, id: string): Draft => ({
 });
 
 /** Open roads that a drawn line crosses without joining. HARP treats these as bridges. */
-export function crossings(map: MineMap, sketch: Spot[]): string[] {
-  const line: Point[] = sketch.map((s) => [s.x, s.y]);
+export function crossings(map: MineMap, corners: Corner[]): string[] {
+  const line: Point[] = shapeOf(corners).line.map((p) => [p.x, p.y]);
   const ends = [line[0], line.at(-1)];
   const side = (a: Point, b: Point, p: Point) => (b[0]! - a[0]!) * (p[1]! - a[1]!) - (b[1]! - a[1]!) * (p[0]! - a[0]!);
   const found = new Set<string>();
@@ -252,12 +359,4 @@ export function crossings(map: MineMap, sketch: Spot[]): string[] {
       }
   }
   return [...found];
-}
-
-/** Length along the ground, and the even slope between the two heights. */
-export function sketchFacts(sketch: Spot[], startHeight: number | null, endHeight: number | null) {
-  let metres = 0;
-  for (let i = 1; i < sketch.length; i++) metres += Math.hypot(sketch[i]!.x - sketch[i - 1]!.x, sketch[i]!.y - sketch[i - 1]!.y);
-  const known = startHeight !== null && endHeight !== null && metres > 0;
-  return { metres, slope: known ? ((endHeight - startHeight) / metres) * 100 : null };
 }

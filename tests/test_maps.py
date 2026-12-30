@@ -232,3 +232,33 @@ def test_checker_command(tmp_path, capsys):
 @pytest.mark.parametrize("network", [load_bingham(), load_map(ROADS_CSV, PLACES_CSV)], ids=["bingham", "example"])
 def test_a_map_written_out_and_read_back_is_the_same(network):
     assert read_harp(json.loads(json.dumps(to_harp(network)))) == network
+
+
+def test_a_drawn_design_is_kept_only_when_it_fits():
+    corners = [{"x": 0, "y": 0, "radius": 0, "height": 0}, {"x": 25, "y": 9, "radius": 30, "height": None},
+               {"x": 50, "y": 0, "radius": 0, "height": 2}]
+
+    def design(change):
+        data = square()
+        data["roads"][0]["design"] = change(copy.deepcopy(corners))
+        network = read_harp(data)
+        assert read_harp(json.loads(json.dumps(to_harp(network)))) == network
+        return network.roads["r"].design
+
+    assert design(lambda c: c) == corners
+    assert design(lambda c: c[:2]) is None  # does not end where the road ends
+    assert design(lambda c: [*c[:1], {"x": 1, "y": "?", "radius": 1}, *c[2:]]) is None
+    assert design(lambda c: [*c[:1], {**c[1], "radius": -5}, *c[2:]]) is None
+    assert design(lambda c: [{**c[0], "height": None}, *c[1:]]) is None
+    for odd in ("curvy", 5, [], [1, 2], {"a": 1}):
+        assert design(lambda c: odd) is None
+
+
+def test_a_long_straight_is_not_missing_data_when_it_was_designed():
+    data = square()
+    data["junctions"] = {"a": {"x": 0, "y": 0, "height": 0}, "b": {"x": 900, "y": 0, "height": 9}}
+    data["roads"] = [{**data["roads"][0], "from": "a", "to": "b", "points": [[0, 0, 0], [900, 0, 9]]}]
+    data["places"] = []
+    assert any("900 m apart" in w for w in check(read_harp(data)))
+    data["roads"][0]["design"] = [{"x": 0, "y": 0, "radius": 0, "height": 0}, {"x": 900, "y": 0, "radius": 0, "height": 9}]
+    assert not any("apart" in w for w in check(read_harp(data)))

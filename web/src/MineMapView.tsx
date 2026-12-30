@@ -1,15 +1,18 @@
 import L from "leaflet";
 import { useEffect, useRef } from "react";
 
-import type { MineMap, Place, Plan, Point } from "./api";
-import { afterClick, snap, type Editing } from "./edit";
-import { heightColour, heightRange, placeName } from "./format";
+import type { Corner, MineMap, Place, Plan, Point } from "./api";
+import { bearing, heightsOf, shapeOf } from "./curve";
+import { afterClick, aim, designOf, dragCorner, NORMAL_RADIUS_M, slopeInto, withPoint, type Editing } from "./edit";
+import { distance, heightColour, heightRange, placeName } from "./format";
 
 interface Props {
   mine: MineMap;
   own: boolean; // the user's map, not Bingham Canyon
   editing: Editing | null;
   onEditing: (editing: Editing) => void;
+  onCorners: (road: string, corners: Corner[]) => void;
+  onMoveJunction: (junction: string, x: number, y: number) => void;
   plan: Plan | null;
   closed: string[];
   start: string;
@@ -19,17 +22,20 @@ interface Props {
   onPlace: (id: string) => void;
 }
 
+// Leaflet drops points to draw faster. A small number keeps curves smooth.
+L.Polyline.mergeOptions({ smoothFactor: 0.2 });
+
 // Leaflet wants (up, right). The mine map stores (x east, y north).
 const SNAP_PX = 14; // a click this close to a road or junction joins it
 
 const spots = (points: Point[]): L.LatLngTuple[] => points.map((p) => [p[1]!, p[0]!]);
 
-export function MineMapView({ mine, own, editing, onEditing, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
+export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJunction, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   // Leaflet keeps the first click handlers it is given, so they read the newest ones from here.
-  const clicks = useRef({ onRoad, onPlace });
-  clicks.current = { onRoad, onPlace };
+  const clicks = useRef({ onRoad, onPlace, onCorners, onMoveJunction });
+  clicks.current = { onRoad, onPlace, onCorners, onMoveJunction };
 
   useEffect(() => {
     // CRS.Simple is Leaflet's flat mode: one unit is one metre of the mine, not a degree.
@@ -126,35 +132,130 @@ export function MineMapView({ mine, own, editing, onEditing, plan, closed, start
       dot(j.x, j.y, picked ? 9 : 4, "#1f2b33", picked ? "#f7bd16" : "#ffffff");
     }
     const { sketch } = editing;
-    L.polyline(sketch.map((s): L.LatLngTuple => [s.y, s.x]), { color: "#1f2b33", weight: 5, interactive: false }).addTo(group);
+    const lineOf = (corners: Corner[]) => shapeOf(corners).line.map((p): L.LatLngTuple => [p.y, p.x]);
+    const line = L.polyline(lineOf(sketch), { color: "#1f2b33", weight: 5, interactive: false }).addTo(group);
     for (const s of sketch) dot(s.x, s.y, 5, "#1f2b33", s.on ? "#0f766e" : "#f7bd16");
     if (editing.placeSpot) dot(editing.placeSpot.x, editing.placeSpot.y, 9, "#1f2b33", "#f7bd16");
 
-    // Shows where the next click would land.
-    const next = L.polyline([], { color: "#1f2b33", weight: 2, dashArray: "4 6", interactive: false }).addTo(group);
+    // The numbers that follow the mouse.
+    const label = L.tooltip({ permanent: true, direction: "right", offset: [16, 0], className: "measure" });
+    const say = (at: L.LatLngExpression, words: string[]) => {
+      const text = document.createElement("div");
+      text.textContent = words.join("\n");
+      label.setLatLng(at).setContent(text).addTo(made);
+    };
+
+    // Shows where the next click would land, and the road it would make.
     const ring = L.circleMarker([0, 0], { radius: 10, color: "#0f766e", weight: 3, fill: false, interactive: false });
-    const reach = () => SNAP_PX / 2 ** made.getZoom(); // at zoom 0, one pixel is one metre
-    const spotAt = (at: L.LatLng) => snap(mine, at.lng, at.lat, reach());
+    const aimAt = (at: L.LatLng) => aim(editing, mine, at.lng, at.lat, SNAP_PX / 2 ** made.getZoom()); // at zoom 0, a pixel is a metre
     const onMove = (event: L.LeafletMouseEvent) => {
-      const spot = spotAt(event.latlng);
-      if (spot.on && !editing.sketchDone) ring.setLatLng([spot.y, spot.x]).addTo(group);
+      if (editing.sketchDone) return;
+      const { spot } = aimAt(event.latlng);
+      if (spot.on) ring.setLatLng([spot.y, spot.x]).addTo(group);
       else ring.remove();
       const last = sketch.at(-1);
-      if (last && !editing.sketchDone) next.setLatLngs([[last.y, last.x], [spot.y, spot.x]]);
+      if (!last) return;
+      const corners = withPoint(editing, spot);
+      line.setLatLngs(lineOf(corners));
+      say([spot.y, spot.x], measure(last, corners));
     };
-    const onClick = (event: L.LeafletMouseEvent) => onEditing(afterClick(editing, spotAt(event.latlng), reach()));
-    made.on("mousemove", onMove).on("click", onClick);
+    const onLeave = () => {
+      label.remove();
+      line.setLatLngs(lineOf(sketch));
+    };
+    const onClick = (event: L.LeafletMouseEvent) => {
+      const { spot, reach } = aimAt(event.latlng);
+      onEditing(afterClick(editing, spot, reach));
+    };
+
+    // Handles for reshaping the picked road.
+    const { picked } = editing;
+    const road = picked && "road" in picked ? mine.roads.find((r) => r.id === picked.road) : undefined;
+    const handles = L.layerGroup().addTo(group);
+    const handle = (x: number, y: number, kind: string, onDrag: (at: L.LatLng) => void, onEnd: (at: L.LatLng) => void) => {
+      const icon = L.divIcon({ className: `handle ${kind}`, iconSize: [22, 22] });
+      const marker = L.marker([y, x], { icon, draggable: true, keyboard: false, zIndexOffset: 1000 }).addTo(handles);
+      marker.on("drag", () => onDrag(marker.getLatLng())).on("dragend", () => onEnd(marker.getLatLng()));
+      return marker;
+    };
+    const drawHandles = () => {
+      handles.clearLayers();
+      if (picked && "junction" in picked) {
+        const { junction } = picked;
+        const j = mine.junctions[junction];
+        if (j)
+          handle(j.x, j.y, "handle-corner handle-picked", (at) => say(at, [`x ${at.lng.toFixed(1)}`, `y ${at.lat.toFixed(1)}`]),
+            (at) => clicks.current.onMoveJunction(junction, at.lng, at.lat));
+      }
+      if (!road) return;
+      const corners = designOf(road);
+      L.polyline(corners.map((c): L.LatLngTuple => [c.y, c.x]), { color: "#1f2b33", weight: 1, dashArray: "3 4", interactive: false }).addTo(handles);
+      const preview = L.polyline([], { color: "#f7bd16", weight: 5, interactive: false }).addTo(handles);
+      const scale = 2 ** made.getZoom();
+      const gap = (a: Corner, b: Corner) => Math.hypot(a.x - b.x, a.y - b.y) * scale; // in pixels
+
+      // Surveyed roads have a point every few metres. Only those with room between them are shown.
+      const end = corners.length - 1;
+      const shown = [0];
+      for (let i = 1; i < end; i++)
+        if (editing.corner === i || (gap(corners[shown.at(-1)!]!, corners[i]!) >= 24 && gap(corners[i]!, corners[end]!) >= 24)) shown.push(i);
+      shown.push(end);
+
+      const drag = (index: number, reshape: (at: L.LatLng) => Corner[], before: number, after: number) => [
+        (at: L.LatLng) => {
+          const next = reshape(at);
+          preview.setLatLngs(lineOf(next));
+          const [a, c, b] = [next[before]!, next[index]!, next[after]!];
+          say(at, [`${distance(Math.hypot(c.x - a.x, c.y - a.y))} before`, `${distance(Math.hypot(b.x - c.x, b.y - c.y))} after`,
+            `${distance(shapeOf(next).metres)} in total`]);
+        },
+        (at: L.LatLng) => {
+          onEditing({ ...editing, corner: index });
+          clicks.current.onCorners(road.id, reshape(at));
+        },
+      ] as const;
+
+      for (let i = 1; i <= end; i++) {
+        const [a, b] = [corners[i - 1]!, corners[i]!];
+        if (gap(a, b) <= 60) continue;
+        const add = (at: L.LatLng) => [...corners.slice(0, i), { x: at.lng, y: at.lat, radius: NORMAL_RADIUS_M, height: null }, ...corners.slice(i)];
+        handle((a.x + b.x) / 2, (a.y + b.y) / 2, "handle-add", ...drag(i, add, i - 1, i + 1));
+      }
+      shown.slice(1, -1).forEach((i, k) => {
+        const [before, after] = [shown[k]!, shown[k + 2]!];
+        const move = (at: L.LatLng) => dragCorner(corners, i, at.lng, at.lat, before, after);
+        handle(corners[i]!.x, corners[i]!.y, editing.corner === i ? "handle-corner handle-picked" : "handle-corner", ...drag(i, move, before, after))
+          .on("click", () => onEditing({ ...editing, corner: i }));
+      });
+    };
+    drawHandles();
+
+    made.on("mousemove", onMove).on("mouseout", onLeave).on("click", onClick).on("zoomend", drawHandles);
     made.doubleClickZoom.disable();
     made.getContainer().classList.add("map-editing");
     return () => {
-      made.off("mousemove", onMove).off("click", onClick);
+      made.off("mousemove", onMove).off("mouseout", onLeave).off("click", onClick).off("zoomend", drawHandles);
       made.doubleClickZoom.enable();
       made.getContainer().classList.remove("map-editing");
+      label.remove();
       group.remove();
     };
   }, [mine, editing, onEditing]);
 
   return <div ref={box} className="map" aria-label={`Map of ${mine.name}`} />;
+}
+
+/** The words beside the mouse while a road is drawn. */
+function measure(last: Corner, corners: Corner[]): string[] {
+  const next = corners.at(-1)!;
+  const [dx, dy] = [next.x - last.x, next.y - last.y];
+  const shape = shapeOf(corners);
+  const words = [`${distance(Math.hypot(dx, dy))} at ${Math.round(bearing(dx, dy)) % 360}°`];
+  if (corners.length > 2) words.push(`${distance(shape.metres)} in total`);
+  const heights = heightsOf(corners, shape);
+  const slope = slopeInto(corners, corners.length - 1);
+  if (heights && slope !== null) words.push(`${heights.at(-1)!.toFixed(1)} m high, slope ${slope.toFixed(1)}%`);
+  return words;
 }
 
 /** A small arrow halfway along a one-way road. */

@@ -42,7 +42,8 @@ def long_gaps(network):
     warnings = []
     for road in network.roads.values():
         gap = max(math.dist(a[:2], b[:2]) for a, b in zip(road.points, road.points[1:]))
-        if not road.blocked and gap > LONG_GAP_M:
+        # A designed road has the slopes its designer chose, so a long straight is not missing data.
+        if not road.blocked and not road.design and gap > LONG_GAP_M:
             warnings.append(f"Road '{road.id}' has points {gap:.0f} m apart. Any hill between them is missed.")
     return warnings
 

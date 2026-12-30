@@ -122,7 +122,7 @@ def read_harp(data):
         points = [tuple(number(v) for v in p[:3]) if isinstance(p, list) and len(p) >= 3 else (None,) for p in rows]
         road = Road(id, str(r.get("from")), str(r.get("to")), points, r.get("one_way", False),
                     str(r.get("surface", "B")), r.get("blocked") or None, r.get("name"),
-                    r.get("speed_limit_kmh"))
+                    r.get("speed_limit_kmh"), read_design(r.get("design"), points))
         found = []
         if id in roads:
             found.append("is listed twice")
@@ -184,6 +184,22 @@ def read_harp(data):
                    str(data.get("licence") or ""), [str(a) for a in assumptions] if isinstance(assumptions, list) else [])
 
 
+def read_design(corners, points):
+    """The corners a road was drawn with, or None when they are missing or do not fit its points."""
+    if not isinstance(corners, list) or len(corners) < 2 or not all(isinstance(c, dict) for c in corners):
+        return None
+    made = [{"x": number(c.get("x")), "y": number(c.get("y")), "radius": number(c.get("radius")),
+             "height": number(c.get("height"))} for c in corners]
+    if any(c["x"] is None or c["y"] is None or c["radius"] is None or c["radius"] < 0 for c in made):
+        return None
+    for corner, point in ((made[0], points[:1]), (made[-1], points[-1:])):
+        if corner["height"] is None or not point or None in point[0]:
+            return None
+        if math.dist((corner["x"], corner["y"]), point[0][:2]) > JOIN_M:
+            return None
+    return made
+
+
 def to_harp(network):
     """The reverse of read_harp: the network as plain data, ready to save as a HARP file."""
     return {
@@ -196,7 +212,7 @@ def to_harp(network):
         "junctions": {id: dict(zip(("x", "y", "height"), point)) for id, point in network.junctions.items()},
         "roads": [{"id": r.id, "name": None if r.name is None else str(r.name), "from": r.start, "to": r.end,
                    "one_way": r.one_way, "surface": r.surface, "blocked": str(r.blocked) if r.blocked else None,
-                   "speed_limit_kmh": r.speed_limit_kmh, "points": [list(p) for p in r.points]}
+                   "speed_limit_kmh": r.speed_limit_kmh, "design": r.design, "points": [list(p) for p in r.points]}
                   for r in network.roads.values()],
         "places": [{"id": p.id, "kind": p.kind, "junction": p.junction, "note": str(p.note or ""),
                     "certainty": p.certainty}

@@ -92,6 +92,20 @@ summary { cursor: pointer; min-height: 1.75rem; }
 .tick input { width: 1.2rem; height: 1.2rem; accent-color: var(--ink); }
 .quiet-button:disabled { color: #6b7a81; text-decoration: none; cursor: not-allowed; }
 
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; align-items: start; border: 0; }
+.pair > p { grid-column: 1 / -1; color: var(--soft-ink); }
+.pair legend, .plain legend { padding: 0; margin-bottom: 0.4rem; font-weight: 600; }
+.plain { border: 0; }
+.corner { padding-left: 0.9rem; border-left: 7px solid var(--yellow); }
+
+.leaflet-tooltip.measure { white-space: pre; font: inherit; font-size: 0.9rem; font-variant-numeric: tabular-nums; color: #fff; background: var(--ink); border: 0; box-shadow: none; }
+.measure::before { border-right-color: var(--ink) !important; }
+.handle { display: grid; place-items: center; cursor: grab; }
+.handle::before { content: ""; box-sizing: border-box; border: 2px solid var(--ink); border-radius: 50%; background: #fff; }
+.handle-corner::before { width: 16px; height: 16px; }
+.handle-add::before { width: 10px; height: 10px; opacity: 0.75; }
+.handle-picked::before { background: var(--yellow); }
+
 .map-editing { cursor: crosshair; }
 .one-way-anchor { display: grid; place-items: center; }
 .one-way, .key-one-way { border: 5px solid transparent; border-left: 9px solid var(--ink); border-right: 0; }

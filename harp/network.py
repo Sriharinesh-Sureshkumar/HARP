@@ -33,6 +33,7 @@ class Road:
     blocked: str | None = None  # the reason, or None when open
     name: str | None = None
     speed_limit_kmh: float | None = None  # None: use the site limit
+    design: list | None = None  # how it was drawn: corners with a radius. Only the website uses it
 
     @property
     def length(self):

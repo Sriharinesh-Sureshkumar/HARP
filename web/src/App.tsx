@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { checkMap, getMapWhenAwake, getPlan, Problem, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
-import { beginEditing, emptyMap, plainMap, type Draft, type Editing } from "./edit";
+import { beginEditing, emptyMap, moveJunction, plainMap, setCorners, type Draft, type Editing } from "./edit";
 import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
 import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
@@ -273,6 +273,8 @@ function Planner({ original, opened, onOpen, onBingham }: {
       <div className="map-area">
         <MineMapView mine={mine} own={opened !== null} plan={editing ? null : plan} closed={closed} start={start} end={end}
           editing={editing} onEditing={setEditing}
+          onCorners={(road, corners) => change(setCorners(draft, road, corners))}
+          onMoveJunction={(junction, x, y) => change(moveJunction(draft, junction, x, y))}
           selectedRoad={editing ? (editing.picked && "road" in editing.picked ? editing.picked.road : null)
             : selection?.kind === "road" ? selection.id : null}
           onRoad={(id) => setSelection({ kind: "road", id })}

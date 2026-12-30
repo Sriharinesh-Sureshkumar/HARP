@@ -21,8 +21,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import harp
 from harp.checker import check
-from harp.compare import PlanError, compare, find_place, prepare, usual_load
+from harp.compare import PlanError, compare, fill, find_place, prepare, usual_load
 from harp.loader import load_bingham, read_files, read_harp, to_harp
+from harp.loading import Loading, LoadingError
 from harp.network import MapError
 from harp.truck import load_truck
 
@@ -36,6 +37,7 @@ WAIT_SECONDS = 20  # how long a request may queue before being told the server i
 BINGHAM_TEXT = files("harp").joinpath("data", "bingham.json").read_bytes()
 BINGHAM = load_bingham()
 TRUCK = load_truck()
+USUAL_PAYLOAD = fill(TRUCK, Loading())[1].payload_t
 FOLDER = os.environ.get("HARP_SAVED") or None  # where Bingham's road answers are kept
 WEBSITES = [site.strip() for site in os.environ.get("HARP_WEBSITES", "http://localhost:5173").split(",") if site.strip()]
 
@@ -51,6 +53,20 @@ class Limits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class LoadingRequest(Limits):
+    """Rock and loading. Anything left out keeps its usual value. The limits are in harp/loading.py."""
+    solid_density: float | None = Field(None, allow_inf_nan=False, description="Tonnes for each solid cubic metre.")
+    swell_percent: float | None = Field(None, allow_inf_nan=False)
+    fill_percent: float | None = Field(None, allow_inf_nan=False)
+    bucket_m3: float | None = Field(None, allow_inf_nan=False)
+    passes: int | None = Field(None, description="Leave out to use as many as fit.")
+    pass_seconds: float | None = Field(None, allow_inf_nan=False)
+    load_seconds: float | None = Field(None, allow_inf_nan=False, description="The whole loading time, in place of passes x seconds.")
+    to_load_seconds: float | None = Field(None, allow_inf_nan=False)
+    to_dump_seconds: float | None = Field(None, allow_inf_nan=False)
+    dump_seconds: float | None = Field(None, allow_inf_nan=False)
+
+
 class PlanRequest(Limits):
     start: str = Field(max_length=200)
     end: str = Field(max_length=200)
@@ -60,6 +76,7 @@ class PlanRequest(Limits):
     speed_limit_kmh: float | None = Field(None, gt=0, le=100, allow_inf_nan=False)
     max_grade_percent: float | None = Field(None, gt=0, le=30, allow_inf_nan=False)
     closed: list[str] = Field(default_factory=list, max_length=1000, description="Road ids to close for this plan.")
+    loading: LoadingRequest = Field(default_factory=LoadingRequest)
 
 
 class CheckRequest(Limits):
@@ -181,17 +198,30 @@ def plan(request: PlanRequest):
     network = BINGHAM if request.map is None else read_map(request.map)
     load = request.load or usual_load(find_place(network, request.start))
     find_place(network, request.end)
+    try:
+        loading = Loading(**request.loading.model_dump(exclude_none=True))
+    except LoadingError as error:
+        raise PlanError(str(error)) from None
+    truck, filled = fill(TRUCK, loading)
+    # An empty truck drives the same whatever it carries on the way back.
+    payload = filled.payload_t if load == "loaded" else USUAL_PAYLOAD
     settings = (load, request.driving, request.speed_limit_kmh, request.max_grade_percent, tuple(sorted(set(request.closed))))
     if not planning.acquire(timeout=WAIT_SECONDS):
         raise Failure(503, "The server is busy. Please try again in a moment.")
     try:
         if request.map is None:
-            text = bingham_answer(request.start, request.end, settings)
+            text = bingham_answer(request.start, request.end, payload, settings)
         else:
-            text = answer(prepare(network, TRUCK, *settings), request.start, request.end, request.driving)
+            text = answer(prepare(network, truck, *settings), request.start, request.end, request.driving)
     finally:
         planning.release()
-    return Response(text, media_type="application/json")
+    # Loading times do not change the route, so they are put in front of an answer that may be remembered.
+    return Response(f'{{"loading": {json.dumps(describe_load(filled), allow_nan=False)}, {text[1:]}', media_type="application/json")
+
+
+def describe_load(filled):
+    return {**{name: round(value, 3) if isinstance(value, float) else value for name, value in vars(filled).items()},
+            "fixed_seconds": round(filled.fixed_seconds, 1)}
 
 
 def answer(trip, start, end, driving):
@@ -206,15 +236,16 @@ def answer(trip, start, end, driving):
 
 
 @lru_cache(maxsize=64)  # about 150 KB each
-def bingham_answer(start, end, settings):
-    return answer(bingham_trip(*settings), start, end, settings[1])
+def bingham_answer(start, end, payload, settings):
+    return answer(bingham_trip(payload, *settings), start, end, settings[1])
 
 
 @lru_cache(maxsize=8)
-def bingham_trip(load, driving, speed_limit_kmh, max_grade_percent, closed):
-    # Only the normal limits are saved to disk, so odd values cannot fill it up.
-    folder = FOLDER if speed_limit_kmh is None and max_grade_percent is None else None
-    return prepare(BINGHAM, TRUCK, load, driving, speed_limit_kmh, max_grade_percent, closed, folder)
+def bingham_trip(payload, load, driving, speed_limit_kmh, max_grade_percent, closed):
+    # Only the normal limits and load are saved to disk, so odd values cannot fill it up.
+    normal = speed_limit_kmh is None and max_grade_percent is None and payload == USUAL_PAYLOAD
+    folder = FOLDER if normal else None
+    return prepare(BINGHAM, TRUCK.with_payload(payload), load, driving, speed_limit_kmh, max_grade_percent, closed, folder)
 
 
 def read_map(data):

@@ -67,7 +67,36 @@ export interface RouteResult {
   points: Point[]; // x, y, height, metres, seconds, kmh
 }
 
+/** Changes to harp/data/loading.json. Anything left out keeps its usual value. */
+export interface LoadingSettings {
+  solid_density?: number;
+  swell_percent?: number;
+  fill_percent?: number;
+  bucket_m3?: number;
+  passes?: number;
+  pass_seconds?: number;
+  load_seconds?: number;
+  to_load_seconds?: number;
+  to_dump_seconds?: number;
+  dump_seconds?: number;
+}
+
+/** One loaded truck, as worked out by harp/loading.py. */
+export interface Load {
+  passes: number;
+  payload_t: number;
+  payload_percent: number;
+  bucket_t: number;
+  solid_m3: number;
+  to_load_seconds: number;
+  load_seconds: number;
+  to_dump_seconds: number;
+  dump_seconds: number;
+  warnings: string[];
+}
+
 export interface Plan {
+  loading?: Load; // missing from a server that is older than this page
   truck: string;
   load: "loaded" | "empty";
   same_route: boolean;
@@ -83,6 +112,7 @@ export interface TripSettings {
   speed_limit_kmh: number | null;
   max_grade_percent: number | null;
   closed: string[];
+  loading?: LoadingSettings;
   map?: MineMap; // left out for Bingham Canyon, which the server already has
 }
 

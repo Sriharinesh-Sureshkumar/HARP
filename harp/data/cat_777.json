@@ -11,6 +11,12 @@
     "payload": 96707,
     "loaded": 164654
   },
+  "body_m3": {
+    "page": 3,
+    "note": "X Body, SAE 2:1 heaped.",
+    "struck": 43.1,
+    "heaped": 64.1
+  },
   "drive_axle_load_share": {
     "page": 3,
     "note": "Rear axle, approximate. The rear wheels are the driven wheels.",

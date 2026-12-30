@@ -1209,3 +1209,75 @@ and labelled for now.
 
 **Commands and results:** `python -m pytest -q`: 254 passed, 1 expected failure (road 2).
 `npm test`: 110 passed. `npm run build`: succeeded, with the same size note as Task 18.
+
+## 2026-12-30: Task 21, rock, payload and loading
+
+**Decision from Task 20:** keep 2023 roads on 2018 pit heights, with the labels.
+
+**Plan for moving trucks, chosen by the owner**
+- First version: several trucks, each fixed to one shovel, with queues. The other choices were one
+  truck as an animation, or sending trucks to the best shovel straight away. That comes next, so that
+  it can be compared with this one.
+- The simulation runs in Python and the browser plays it. The other choice was all in the browser.
+- Three steps: this task, then queues, then trucks in 3D.
+- Kept for the queue step: match factor, availability and utilisation. For later: random variation,
+  cost, tyre heat limits, rain, and ore grade with stripping ratio. Left out: blast design and slope stability.
+
+**Loading time, options:** typed only, always passes x time, or both. Chosen: worked out from passes,
+or typed instead.
+
+**The sums**
+- Loose density = solid density / (1 + swell).
+- Tonnes in a pass = bucket size x fill factor x loose density.
+- Passes = as many whole buckets as fit without going over the rated payload (96.7 t) or the body
+  (64.1 m3 heaped).
+- Solid rock (bank cubic metres) = payload / solid density.
+- Loading time = passes x time for each pass.
+- A lighter truck also has less weight on its driven wheels. The share is worked out by assuming each
+  tonne is split between the axles as at the rated payload.
+
+**Sources and assumptions** (all in `harp/data/loading.json`)
+- Rock: Cat's crushed stone row, 2,670 kg/m3 solid and 1,600 kg/m3 loose. Not Bingham Canyon's rock.
+- Fill: the middle of Cat's ranges for blasted rock in loader buckets. Well 87.5%, average 82.5%, poor 67.5%.
+- Loader: Cat 992, which Cat matches to the 777, rated for 23.1 t. Not Bingham Canyon's real machine.
+- **Assumed:** a 16.5 m3 bucket, because well blasted rock then fills it to exactly the rated 23.1 t.
+- Times: averages measured on a Cat 785 with an R9250 excavator. 29.45 s to get in place to load, 127.38 s
+  loading, 26.6 s to get in place to dump, 52.5 s dumping. No full measured set was found for a Cat 777.
+- **Assumed:** 32 s for each pass, which is 127 s shared between 4 passes.
+- Loads above 110% of the rated payload give a warning and loads above 120% are refused (Cat's 10/10/20 policy).
+
+**Results with these values**
+
+| Blasting | Each pass | Passes | Payload | Loading |
+|---|---|---|---|---|
+| Well | 23.1 t | 4 | 92.4 t | 128 s |
+| Average | 21.8 t | 4 | 87.1 t | 128 s |
+| Poor | 17.8 t | 5 | 89.1 t | 160 s |
+
+**This changes earlier answers.** Trips now use the worked-out load (87.1 t), not the rated 96.7 t. East
+shovel to waste dump is now 48.5 min, not 51.0, and 156 L, not 165. The physics did not change. The
+comparison with the thesis still uses the rated payload.
+
+**Problems and fixes**
+- The first bucket size tried was 17.4 m3. Well blasted rock would have put 24.4 t in a bucket on a
+  loader rated for 23.1 t. That is why 16.5 m3 is used, and why HARP now warns about it.
+- An unusual payload would have filled the server's disk with saved road answers. Only the usual payload is saved.
+
+**Known limits**
+- Only whole buckets are used. A real operator may add a part bucket at the end.
+- Cat's fill factors are not valid for hydraulic mining shovels.
+- Every bucket is average. Real ones vary, so some real loads would be above the rated payload.
+
+**Checks**
+- Loads, volumes and axle weights match sums done by hand, for rock limited by weight and by space.
+- A changed loading time leaves the route the same. A lighter truck climbs faster.
+- In the browser: the blasting switch, an impossible load, text in a number box, and a typed time. A
+  new payload took about 2 s to plan on one laptop.
+
+**Files:** added `harp/loading.py`, `harp/data/loading.json`, `tests/test_loading.py`,
+`web/src/loading.ts` and its test, `web/src/LoadingPanel.tsx`. Changed `harp/truck.py`, `harp/compare.py`,
+`harp/cli.py`, `harp/data/cat_777.json`, `api/main.py`, `tests/test_cli.py`, `tests/test_api.py`,
+`README.md`, and in `web/src`: `App.tsx`, `api.ts`, `styles.css`.
+
+**Commands and results:** `python -m pytest -q`: 279 passed, 1 expected failure (road 2). `npm test`: 113 passed. `npm run build`:
+succeeded, with the same size note as Task 18.

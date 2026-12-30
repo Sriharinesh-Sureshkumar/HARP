@@ -22,10 +22,12 @@ After the setup in [Development](#development):
 ```
 
 ```
+Load: 87.1 t in 4 passes
+
 shovel_east to waste_dump_north_east, loaded
-  Shortest   15.49 km    51.7 min    167 L (148 to 186)
-  Fastest    15.73 km    51.0 min    165 L (146 to 184)
-  Fastest compared with shortest: +245 m, -43 s (-1.4%), -2.0 L
+  Shortest   15.49 km    49.1 min    158 L (140 to 176)
+  Fastest    15.73 km    48.5 min    156 L (138 to 174)
+  Fastest compared with shortest: +245 m, -35 s (-1.2%), -1.6 L
 ```
 
 These are model results for a Cat 777 on Bingham Canyon's mapped roads. The shovel
@@ -33,6 +35,20 @@ positions are assumed. Fuel uses a general diesel range, not a figure for this e
 
 Useful options: `--driving ultra-safe`, `--close ROAD`, `--speed-limit KMH`,
 `--max-grade PERCENT` and `--roads`. Run `harp route --help` for the rest.
+
+### Rock and loading
+
+`harp load` works out how many bucket passes fill the truck, its payload, the solid rock it carries
+and the loading time. The payload changes how fast the truck climbs and how much fuel it burns.
+
+```powershell
+.venv\Scripts\harp load --fill 67.5
+```
+
+You can set the rock's density and swell, the bucket's size and fill, the passes, and every loading
+and dumping time, here, in `harp route` and on the website. The starting values are examples, not
+Bingham Canyon's: crushed stone, a Cat 992 loader with an assumed bucket, and times measured on a
+bigger truck, the Cat 785. Sources are in `harp/data/loading.json`.
 
 ## Use your own map
 

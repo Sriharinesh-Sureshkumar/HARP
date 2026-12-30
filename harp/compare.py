@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from harp.driving import SAFE, ULTRA_SAFE
 from harp.fuel import Fuel
+from harp.loading import LoadingError, load_truck_with
 from harp.search import NoRoute, Route, Trip
 
 DRIVING = {"safe": SAFE, "ultra-safe": ULTRA_SAFE}
@@ -34,6 +35,15 @@ def find_place(network, id):
 def usual_load(place):
     """Trucks leave a shovel loaded, and anywhere else empty."""
     return "loaded" if place.kind == "shovel" else "empty"
+
+
+def fill(truck, loading):
+    """(the truck with this load, how it was loaded)"""
+    try:
+        load = load_truck_with(truck, loading)
+    except LoadingError as error:
+        raise PlanError(str(error)) from None
+    return truck.with_payload(load.payload_t), load
 
 
 def prepare(network, truck, load, driving="safe", speed_limit_kmh=None, max_grade_percent=None, closed=(),

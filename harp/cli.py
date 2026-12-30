@@ -2,6 +2,7 @@
 
 harp places                          list the places on the map
 harp route shovel_east crusher       compare the shortest and fastest routes
+harp load --fill 67.5                work out passes, payload and loading time
 harp check my_mine.json              look for mistakes in a map
 """
 
@@ -10,8 +11,10 @@ import math
 import sys
 
 from harp import checker
-from harp.compare import DRIVING, PlanError, compare, find_place, prepare, usual_load
+from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
+from harp.fuel import fuel_used
 from harp.loader import load_bingham, load_map
+from harp.loading import FILL, Loading, LoadingError, count
 from harp.network import MapError
 from harp.truck import load_truck
 
@@ -25,6 +28,22 @@ def positive(text):
     return value
 
 
+# Option, name in Loading, unit and help. Without an option, its value comes from loading.json.
+LOADING_OPTIONS = (
+    ("--density", "solid_density", "T_PER_M3", "solid rock density"),
+    ("--swell", "swell_percent", "PERCENT", "how much bigger blasted rock is than solid rock"),
+    ("--fill", "fill_percent", "PERCENT", "how full each bucket is. "
+     + ", ".join(f"{name} blasting: {value:g}" for name, value in FILL.items())),
+    ("--bucket", "bucket_m3", "M3", "size of the loader's bucket"),
+    ("--passes", "passes", "NUMBER", "buckets for each truck. Without it: as many as fit"),
+    ("--pass-time", "pass_seconds", "SECONDS", "time for each pass"),
+    ("--loading-time", "load_seconds", "SECONDS", "the whole loading time, in place of passes x time"),
+    ("--place-to-load", "to_load_seconds", "SECONDS", "time to get in place to load"),
+    ("--place-to-dump", "to_dump_seconds", "SECONDS", "time to get in place to dump"),
+    ("--dumping-time", "dump_seconds", "SECONDS", "time to dump"),
+)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="harp", description="Haul truck route planner (prototype).")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -32,9 +51,17 @@ def build_parser():
     any_map.add_argument("--map", nargs="+", metavar="FILE",
                          help="map.json, or roads.csv places.csv. Without it: Bingham Canyon")
 
+    any_load = argparse.ArgumentParser(add_help=False)
+    group = any_load.add_argument_group("rock and loading")
+    for option, name, unit, text in LOADING_OPTIONS:
+        group.add_argument(option, dest=name, type=int if name == "passes" else float, metavar=unit,
+                           help=text.replace("%", "%%"))
+
+    commands.add_parser("load", parents=[any_load], help="work out passes, payload and loading time")
+
     commands.add_parser("places", parents=[any_map], help="list the places on the map")
 
-    route = commands.add_parser("route", parents=[any_map], help="compare the shortest and fastest routes")
+    route = commands.add_parser("route", parents=[any_map, any_load], help="compare the shortest and fastest routes")
     route.add_argument("start", help="place to start from")
     route.add_argument("end", help="place to go to")
     route.add_argument("--load", choices=("loaded", "empty"), help="normally loaded from a shovel, otherwise empty")
@@ -67,8 +94,37 @@ def show_places(options):
         print(f"  {place.id:<{width}}  {place.kind}")
 
 
+def filled_truck(options):
+    given = {name: getattr(options, name) for _, name, _, _ in LOADING_OPTIONS if getattr(options, name) is not None}
+    try:
+        return fill(load_truck(), Loading(**given))
+    except LoadingError as error:
+        raise PlanError(str(error)) from None
+
+
+def show_load(options):
+    truck, load = filled_truck(options)
+    print(f"{truck.name}\n")
+    print(f"  {'Payload':<21}{load.payload_t:.1f} t, {load.payload_percent:.0f}% of the rated payload")
+    print(f"  {'Passes':<21}{load.passes}, of {load.bucket_t:.1f} t each")
+    print(f"  {'Rock':<21}{load.solid_m3:.1f} m3 solid, {load.payload_t / load.loose_density:.1f} m3 loose")
+    print(f"  {'Body':<21}{load.body_percent:.0f}% full. A fuller load is limited by {load.limited_by}")
+    print(f"  {'Get in place to load':<21}{load.to_load_seconds:.0f} s")
+    print(f"  {'Loading':<21}{load.load_seconds:.0f} s")
+    print(f"  {'Get in place to dump':<21}{load.to_dump_seconds:.0f} s")
+    print(f"  {'Dumping':<21}{load.dump_seconds:.0f} s")
+    show_warnings(load)
+    print(f"\nRock, loader and times are examples unless you set them.\n{WARNING}")
+
+
+def show_warnings(load):
+    for warning in load.warnings:
+        print(f"  Note: {warning}")
+
+
 def show_routes(options):
-    network, truck = open_map(options.map), load_truck()
+    network = open_map(options.map)
+    truck, filled = filled_truck(options)
     load = options.load or usual_load(find_place(network, options.start))
     jobs = [(load, options.start, options.end)]
     if options.round_trip:
@@ -80,14 +136,20 @@ def show_routes(options):
         results.append(compare(trip, start, end))
 
     print(f"{network.name}\n{truck.name}, {options.driving} driving")
+    if any(load == "loaded" for load, _, _ in jobs):
+        print(f"Load: {filled.payload_t:.1f} t in {count(filled.passes)}")
+        show_warnings(filled)
     for (load, start, end), result in zip(jobs, results):
         print(f"\n{start} to {end}, {load}")
         show_pair(result, options.roads)
     if options.round_trip:
         there, back = results
-        print("\nRound trip on the fastest routes, without loading, dumping or waiting")
-        print(line("Total", there.fastest.metres + back.fastest.metres, there.fastest.seconds + back.fastest.seconds,
-                   there.fastest_fuel + back.fastest_fuel))
+        metres, seconds = there.fastest.metres + back.fastest.metres, there.fastest.seconds + back.fastest.seconds
+        fuel = there.fastest_fuel + back.fastest_fuel
+        print("\nRound trip on the fastest routes, without waiting")
+        print(line("Driving", metres, seconds, fuel))
+        print(line("Total", metres, seconds + filled.fixed_seconds, fuel + fuel_used(truck, filled.fixed_seconds, 0)))
+        print("  The total adds loading, dumping and getting in place, with the engine idling.")
     print(f"\nFuel is a middle value, with a low to high range.\n{WARNING}")
 
 
@@ -120,7 +182,7 @@ def main(arguments=None):
             if len(options.files) > 2:
                 raise PlanError("Give one map.json, or roads.csv and places.csv.")
             return checker.main(options.files)
-        (show_places if options.command == "places" else show_routes)(options)
+        {"places": show_places, "load": show_load, "route": show_routes}[options.command](options)
         return 0
     except (PlanError, MapError) as error:
         print(error, file=sys.stderr)

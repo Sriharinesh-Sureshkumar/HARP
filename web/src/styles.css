@@ -67,6 +67,13 @@ summary { cursor: pointer; min-height: 1.75rem; }
 .limit { margin-top: 0.6rem; gap: 0.2rem; }
 
 .results { display: grid; gap: 0.9rem; min-height: 9rem; align-content: start; }
+.rock .pair { align-items: end; }
+.load-facts { display: grid; gap: 0.4rem; }
+.load-facts h2 { font-size: 1rem; font-weight: 600; }
+.load-facts dl { margin: 0; font-variant-numeric: tabular-nums; }
+.load-facts dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.15rem 0; border-bottom: 1px solid var(--line); }
+.load-facts dt { color: var(--soft-ink); }
+.load-facts dd { margin: 0; text-align: right; }
 .results[aria-busy="true"] > :not(.busy) { opacity: 0.45; }
 .busy { order: -1; }
 .route { padding-left: 0.9rem; border-left: 7px solid var(--yellow); }

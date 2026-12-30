@@ -1,0 +1,52 @@
+{
+  "note": "What the rock is like and how trucks are loaded. Every value can be changed for a plan.",
+  "rock": {
+    "note": "Cat's row for crushed stone: 2,670 kg/m3 solid and 1,600 kg/m3 loose, which is 66.9% swell. It is not Bingham Canyon's rock.",
+    "source": {
+      "title": "Caterpillar, Earthwork Volumes Reference Tables",
+      "url": "https://www.cat.com/en_US/articles/ci-articles/earthwork-volumes-reference-tables.html"
+    },
+    "solid_density_t_per_m3": 2.67,
+    "swell_percent": 66.9
+  },
+  "fill": {
+    "note": "Bucket fill for loader buckets, middle of each of Cat's ranges: 80 to 95%, 75 to 90% and 60 to 75%. Not valid for hydraulic mining shovels.",
+    "source": {
+      "title": "Caterpillar, Bucket Fill Factors",
+      "url": "https://www.cat.com/en_US/articles/ci-articles/bucket-fill-factors.html"
+    },
+    "percent": { "well": 87.5, "average": 82.5, "poor": 67.5 },
+    "normal": "average"
+  },
+  "loader": {
+    "name": "Cat 992",
+    "note": "An example that Cat matches to the 777. It is not Bingham Canyon's real loading machine. The rated payload is from Cat, for the standard lift. The bucket size is assumed, inside Cat's range of 11.5 to 24.5 m3: well blasted rock fills it to the rated payload.",
+    "source": {
+      "title": "Caterpillar, 992 Wheel Loader",
+      "url": "https://www.cat.com/en_US/products/new/equipment/wheel-loaders/large-wheel-loaders/108700.html"
+    },
+    "rated_payload_t": 23.1,
+    "bucket_m3": 16.5
+  },
+  "seconds": {
+    "note": "Averages measured on a Cat 785, a bigger truck, loaded by an R9250 excavator (Table 8). The time per pass is assumed: 127 s of loading shared between 4 passes.",
+    "source": {
+      "title": "Enkhchuluun, Batgerel and Ping, Cycle Time Analysis of Open Pit Mining Dump Trucks, International Journal of Geosciences 14, 2023, p. 706",
+      "url": "https://www.scirp.org/pdf/ijg_2023081610254581.pdf"
+    },
+    "per_pass": 32,
+    "to_load_position": 29.45,
+    "to_dump_position": 26.6,
+    "dumping": 52.5
+  },
+  "payload_policy": {
+    "note": "Cat's 10/10/20 policy: the average load at or below the target payload, no more than 10% of loads above 110% of it, and none above 120%.",
+    "source": {
+      "title": "777 Off-Highway Truck, Technical Specifications, AEXQ3420-05",
+      "url": "https://s7d2.scene7.com/is/content/Caterpillar/CM20261014-d94f2-4f582",
+      "page": 8
+    },
+    "often_percent": 110,
+    "never_percent": 120
+  }
+}

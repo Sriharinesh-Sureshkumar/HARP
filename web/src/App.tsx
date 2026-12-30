@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
-import { checkMap, getMapWhenAwake, getPlan, Problem, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
+import { checkMap, getMapWhenAwake, getPlan, Problem, type Load, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
 import { beginEditing, emptyMap, moveJunction, plainMap, setCorners, type Draft, type Editing } from "./edit";
 import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
+import { readLoading, type LoadingText } from "./loading";
+import { LoadingPanel } from "./LoadingPanel";
 import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
@@ -78,6 +80,8 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [driving, setDriving] = useState<TripSettings["driving"]>("safe");
   const [speedText, setSpeedText] = useState("");
   const [gradeText, setGradeText] = useState("");
+  const [loadingText, setLoadingText] = useState<LoadingText>({});
+  const [wholeTime, setWholeTime] = useState(false); // the loading time is typed, not worked out from passes
   const [selection, setSelection] = useState<Selection>(null);
   const [in3D, setIn3D] = useState(false);
   const [realRoads, setRealRoads] = useState(false);
@@ -89,17 +93,19 @@ function Planner({ original, opened, onOpen, onBingham }: {
 
   const speed = readLimit(speedText, 100);
   const grade = readLimit(gradeText, 30);
+  const loading = useMemo(() => readLoading(loadingText, wholeTime), [loadingText, wholeTime]);
 
   // Things to fix on this page before asking the server.
   const fixFirst =
     mine.places.length < 2 ? "This map needs at least two places, such as a shovel and a crusher, to plan a trip."
     : start === end ? "Choose a different start and finish."
     : speed === undefined || grade === undefined ? "Correct the limit above to plan the route."
+    : loading === undefined ? "Correct the rock and loading values above to plan the route."
     : null;
 
   useEffect(() => {
     if (editing) return; // plan once, when the editing is finished
-    if (start === end || speed === undefined || grade === undefined) {
+    if (start === end || speed === undefined || grade === undefined || loading === undefined) {
       setPlan(null);
       setProblem(null);
       setBusy(false);
@@ -109,7 +115,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
     setBusy(true);
     const timer = setTimeout(() => {
       const map = own ? mine : undefined;
-      getPlan({ start, end, driving, speed_limit_kmh: speed, max_grade_percent: grade, closed, map }, stop.signal)
+      getPlan({ start, end, driving, speed_limit_kmh: speed, max_grade_percent: grade, closed, map, ...(Object.keys(loading).length && { loading }) }, stop.signal)
         .then((result) => {
           setPlan(result);
           setProblem(null);
@@ -125,7 +131,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
       clearTimeout(timer);
       stop.abort();
     };
-  }, [mine, own, editing === null, start, end, driving, speed, grade, closed, attempt]);
+  }, [mine, own, editing === null, start, end, driving, speed, grade, loading, closed, attempt]);
 
   // The browser asks before closing the page while there are changes to lose.
   const unsaved = mine !== saved;
@@ -246,6 +252,8 @@ function Planner({ original, opened, onOpen, onBingham }: {
             error={grade === undefined ? "Enter a slope from 1 to 30." : null} />
         </details>
 
+        <LoadingPanel text={loadingText} wholeTime={wholeTime} onText={setLoadingText} onWholeTime={setWholeTime} />
+
         <div className="results" aria-live="polite" aria-busy={busy}>
           {fixFirst && <p className="problem">{fixFirst}</p>}
           {problem ? (
@@ -349,11 +357,29 @@ function LimitBox({ label, unit, normal, text, onText, error }: {
 function Results({ plan }: { plan: Plan }) {
   return (
     <>
-      <p className="load">Truck is {plan.load}</p>
+      <p className="load">Truck is {plan.load}{plan.load === "loaded" && plan.loading && ` with ${plan.loading.payload_t.toFixed(1)} t`}</p>
       <RouteRow name={plan.same_route ? "Shortest and fastest" : "Fastest"} kind="fastest" route={plan.fastest} />
       {!plan.same_route && <RouteRow name="Shortest" kind="shortest" route={plan.shortest} />}
       <p className="verdict">{compareRoutes(plan.shortest, plan.fastest, plan.same_route)}</p>
+      {plan.loading && <LoadFacts load={plan.loading} />}
     </>
+  );
+}
+
+function LoadFacts({ load }: { load: Load }) {
+  const rows = [
+    ["Payload", `${load.payload_t.toFixed(1)} t, ${Math.round(load.payload_percent)}% of rated`],
+    ["Passes", `${load.passes} of ${load.bucket_t.toFixed(1)} t`],
+    ["Solid rock", `${load.solid_m3.toFixed(1)} m³`],
+    ["Get in place and load", duration(load.to_load_seconds + load.load_seconds)],
+    ["Get in place and dump", duration(load.to_dump_seconds + load.dump_seconds)],
+  ];
+  return (
+    <div className="load-facts">
+      <h2>Each load</h2>
+      <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+      {load.warnings.map((warning) => <p key={warning} className="warnings">{warning}</p>)}
+    </div>
   );
 }
 

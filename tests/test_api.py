@@ -71,6 +71,24 @@ def test_closing_a_road_replans_and_does_not_stick():
     assert client.post("/api/plan", json=TRIP).json() == before
 
 
+def test_loading_changes_the_trip_and_does_not_stick():
+    before = client.post("/api/plan", json=TRIP).json()
+    assert (before["loading"]["passes"], before["loading"]["payload_t"]) == (4, 87.1)
+    light = client.post("/api/plan", json={**TRIP, "loading": {"passes": 2}}).json()
+    assert light["fastest"]["seconds"] < before["fastest"]["seconds"]
+    # A time changes the load's facts but not the route.
+    slow = client.post("/api/plan", json={**TRIP, "loading": {"load_seconds": 300}}).json()
+    assert slow["loading"]["load_seconds"] == 300 and slow["fastest"] == before["fastest"]
+    assert client.post("/api/plan", json=TRIP).json() == before
+
+
+@pytest.mark.parametrize("loading, message", [
+    ({"passes": 40}, "40 passes"), ({"swell_percent": 900}, "Swell"), ({"bucket_m3": "big"}, "bucket_m3"), ({"colour": 1}, "colour"),
+])
+def test_impossible_loading_is_explained(loading, message):
+    assert message in problems(client.post("/api/plan", json={**SMALL_TRIP, "loading": loading}))
+
+
 def test_plan_and_check_on_your_own_map():
     plan = client.post("/api/plan", json=SMALL_TRIP).json()
     assert plan["map"] == "Small mine" and plan["same_route"] is True

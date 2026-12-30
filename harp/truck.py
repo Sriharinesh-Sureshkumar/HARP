@@ -3,7 +3,7 @@
 import json
 import math
 from bisect import bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -25,10 +25,27 @@ class Truck:
     fuel_kg_per_kwh: tuple  # (low, high) fuel used for each unit of engine work
     fuel_kg_per_l: float
     idle_l_per_h: float
+    body_m3: float  # loose rock the body holds when heaped
 
     @property
     def top_speed_kmh(self):
         return self.retarder[-1][0]
+
+    @property
+    def payload_t(self):
+        return self.mass_t["loaded"] - self.mass_t["empty"]
+
+    def with_payload(self, tonnes):
+        """The same truck carrying another load when it is loaded.
+
+        Assumes that every tonne is shared between the axles as it is at the rated payload.
+        """
+        empty, loaded = self.mass_t["empty"], self.mass_t["loaded"]
+        on_rear = self.drive_share["empty"] * empty
+        per_tonne = (self.drive_share["loaded"] * loaded - on_rear) / (loaded - empty)
+        mass = empty + tonnes
+        return replace(self, mass_t={**self.mass_t, "loaded": mass},
+                       drive_share={**self.drive_share, "loaded": (on_rear + per_tonne * tonnes) / mass})
 
     def pull(self, speed_kmh):
         """Pulling force from the rimpull chart, on straight lines between points."""
@@ -78,4 +95,5 @@ def load_truck(path=None):
         fuel_kg_per_kwh=tuple(data["fuel"]["specific_consumption_kg_per_kwh"][x] for x in ("low", "high")),
         fuel_kg_per_l=data["fuel"]["density_kg_per_l"],
         idle_l_per_h=data["fuel"]["idle"]["l_per_h"],
+        body_m3=data["body_m3"]["heaped"],
     )

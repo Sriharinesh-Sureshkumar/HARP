@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Place, Road, RouteResult } from "./api";
-import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightColour, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
+import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightColour, heightRange, placeName, readableNames, readHeight, readLimit, roadFacts } from "./format";
 
 const road = (points: number[][]): Road =>
   ({ id: "r", name: null, from: "a", to: "b", one_way: false, surface: "B", blocked: null, points });
@@ -61,4 +61,10 @@ describe("the first trip shown", () => {
   it("never starts and ends at the same place", () =>
     expect(firstTrip([place("d", "dump"), place("p", "parking")])).toEqual({ start: "d", end: "p" }));
   it("copes with no places", () => expect(firstTrip([])).toEqual({ start: "", end: "" }));
+});
+
+it("reads heights, including below sea level", () => {
+  expect(readHeight("-35.5")).toBe(-35.5);
+  expect(readHeight("0")).toBe(0);
+  for (const text of ["", " ", "abc", "9001", "Infinity"]) expect(readHeight(text)).toBeNull();
 });

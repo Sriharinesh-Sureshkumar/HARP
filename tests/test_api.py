@@ -103,7 +103,7 @@ def test_broken_json_is_refused():
     small(places="none"),
     small(roads=[1, None, {"points": 7}, {"id": {}, "points": [[None, "x", []]]}]),
     small(junctions={"a": 5, "b": []}),
-    small(speed_limit_kmh="fast", traction=[]),
+    small(speed_limit_kmh="fast", traction=[], assumptions={"a": 1}),
 ])
 def test_odd_maps_never_crash(bad):
     for path in ("/api/plan", "/api/check"):
@@ -173,6 +173,8 @@ def test_opening_the_bingham_file_changes_nothing():
     bingham = Path(api.main.__file__).resolve().parent.parent / "harp" / "data" / "bingham.json"
     opened = open_files(map_file(bingham)).json()
     assert "OpenStreetMap" in opened["map"]["licence"]
+    assert "Shovel positions are assumed" in " ".join(opened["map"]["assumptions"])
+    assert next(p for p in opened["map"]["places"] if p["id"] == "shovel_east")["certainty"] == "assumed"
     assert client.post("/api/plan", json={**TRIP, "map": opened["map"]}).json() == client.post("/api/plan", json=TRIP).json()
 
 

@@ -1,17 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { getMapWhenAwake, getPlan, Problem, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings } from "./api";
+import { checkMap, getMapWhenAwake, getPlan, Problem, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
+import { beginEditing, emptyMap, plainMap, type Draft, type Editing } from "./edit";
 import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
+import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
 
+const NO_WARNINGS: Warnings = { warnings: [], more_warnings: 0 };
 const PLAN_DELAY_MS = 300; // waits for quick changes to finish before asking
 
 type Selection = { kind: "road" | "place"; id: string } | null;
 
 export function App() {
   const [mine, setMine] = useState<MineMap | null>(null);
-  const [own, setOwn] = useState<{ opened: OpenedMap; number: number } | null>(null);
+  const [shown, setShown] = useState<{ opened: OpenedMap | null; number: number }>({ opened: null, number: 0 });
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -24,14 +27,17 @@ export function App() {
     return () => stop.abort();
   }, [attempt]);
 
+  // null means Bingham Canyon.
+  const show = (opened: OpenedMap | null) => setShown((last) => ({ opened, number: last.number + 1 }));
+
   if (mine)
     return (
       <Planner
-        key={own?.number ?? 0} // a new map starts with a clean page
-        mine={own?.opened.map ?? mine}
-        opened={own?.opened ?? null}
-        onOpen={(opened) => setOwn((last) => ({ opened, number: (last?.number ?? 0) + 1 }))}
-        onBingham={() => setOwn(null)}
+        key={shown.number} // another map starts with a clean page
+        original={shown.opened?.map ?? mine}
+        opened={shown.opened}
+        onOpen={show}
+        onBingham={() => show(null)}
       />
     );
   return (
@@ -49,16 +55,21 @@ export function App() {
   );
 }
 
-function Planner({ mine, opened, onOpen, onBingham }: {
-  mine: MineMap; opened: OpenedMap | null; onOpen: (opened: OpenedMap) => void; onBingham: () => void;
+function Planner({ original, opened, onOpen, onBingham }: {
+  original: MineMap; opened: OpenedMap | null; onOpen: (opened: OpenedMap) => void; onBingham: () => void;
 }) {
-  const own = opened !== null;
+  const [draft, setDraft] = useState<Draft>({ map: original, closed: [] });
+  const { map: mine, closed } = draft;
+  const [past, setPast] = useState<Draft[]>([]); // for undo, while editing
+  const [editing, setEditing] = useState<Editing | null>(original.roads.length ? null : beginEditing("road"));
+  const [saved, setSaved] = useState(original); // the map as last opened or saved
+  const [warnings, setWarnings] = useState<Warnings>(opened ?? NO_WARNINGS);
+  const own = opened !== null || mine !== original;
   const [start, setStart] = useState(() => firstTrip(mine.places).start);
   const [end, setEnd] = useState(() => firstTrip(mine.places).end);
   const [driving, setDriving] = useState<TripSettings["driving"]>("safe");
   const [speedText, setSpeedText] = useState("");
   const [gradeText, setGradeText] = useState("");
-  const [closed, setClosed] = useState<string[]>([]);
   const [selection, setSelection] = useState<Selection>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -76,6 +87,7 @@ function Planner({ mine, opened, onOpen, onBingham }: {
     : null;
 
   useEffect(() => {
+    if (editing) return; // plan once, when the editing is finished
     if (start === end || speed === undefined || grade === undefined) {
       setPlan(null);
       setProblem(null);
@@ -102,10 +114,70 @@ function Planner({ mine, opened, onOpen, onBingham }: {
       clearTimeout(timer);
       stop.abort();
     };
-  }, [mine, own, start, end, driving, speed, grade, closed, attempt]);
+  }, [mine, own, editing === null, start, end, driving, speed, grade, closed, attempt]);
+
+  // The browser asks before closing the page while there are changes to lose.
+  const unsaved = mine !== saved;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+  const mayLeave = () => !unsaved || window.confirm("Your changes are not saved as a file and will be lost. Continue?");
+
+  const startEditing = () => {
+    setPlan(null);
+    setProblem(null);
+    setBusy(false);
+    setSelection(null);
+    setPast([]);
+    setEditing(beginEditing("select"));
+  };
+
+  const change = (next: Draft) => {
+    setPast([...past, draft]);
+    // The first change to Bingham Canyon makes it the user's copy, and it must say so.
+    setDraft(own ? next : { ...next, map: { ...next.map, name: `My copy of ${original.name}` } });
+  };
+
+  const undo = () => {
+    setDraft(past.at(-1)!);
+    setPast(past.slice(0, -1));
+    setEditing(beginEditing(editing!.tool));
+  };
+
+  const checking = useRef<AbortController | null>(null);
+  const finishEditing = () => {
+    setEditing(null);
+    const there = (id: string) => mine.places.some((place) => place.id === id);
+    if (!there(start) || !there(end)) {
+      const trip = firstTrip(mine.places);
+      setStart(trip.start);
+      setEnd(trip.end);
+    }
+    checking.current?.abort();
+    if (mine === original || !mine.roads.length) return setWarnings(opened ?? NO_WARNINGS);
+    const stop = (checking.current = new AbortController());
+    checkMap(mine, stop.signal)
+      .then((found) => stop.signal.aborted || setWarnings(found))
+      .catch(() => stop.signal.aborted || setWarnings(NO_WARNINGS)); // planning reports the same problem
+  };
+
+  const download = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(plainMap(mine))], { type: "application/json" }));
+    link.download = `${mine.name.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_+|_+$/g, "") || "my_mine"}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    setSaved(mine);
+  };
 
   const toggleRoad = (id: string) =>
-    setClosed((now) => (now.includes(id) ? now.filter((other) => other !== id) : [...now, id]));
+    setDraft((now) => ({
+      ...now,
+      closed: now.closed.includes(id) ? now.closed.filter((other) => other !== id) : [...now.closed, id],
+    }));
 
   const swap = () => {
     setStart(end);
@@ -120,7 +192,14 @@ function Planner({ mine, opened, onOpen, onBingham }: {
           <p>{own ? `Haul truck routes on ${placeName(mine.name)}` : "Haul truck routes on Bingham Canyon’s mapped roads"}</p>
         </header>
 
-        <OpenMap opened={opened} onOpen={onOpen} onBingham={onBingham} />
+        {editing ? (
+          <MapEditor draft={draft} editing={editing} steepest={grade ?? 12} canUndo={past.length > 0}
+            onEditing={setEditing} onChange={change} onUndo={undo} onDone={finishEditing}
+            onRename={(name) => setDraft({ ...draft, map: { ...mine, name } })} />
+        ) : (
+        <>
+        <OpenMap own={own} warnings={warnings} mayLeave={mayLeave} onOpen={onOpen} onBingham={onBingham}
+          onNew={() => onOpen({ map: emptyMap(), ...NO_WARNINGS })} onEdit={startEditing} onDownload={download} />
 
         <div className="trip">
           <label>
@@ -134,7 +213,7 @@ function Planner({ mine, opened, onOpen, onBingham }: {
           <button className="quiet-button" onClick={swap}>Swap start and finish</button>
         </div>
 
-        <fieldset className="driving">
+        <fieldset className="choices">
           <legend>Driving</legend>
           {(["safe", "ultra-safe"] as const).map((way) => (
             <label key={way}>
@@ -179,22 +258,27 @@ function Planner({ mine, opened, onOpen, onBingham }: {
           </div>
         )}
         <CloseRoad mine={mine} closed={closed} onClose={toggleRoad} />
+        </>
+        )}
 
         <p className="note">
           Prototype. Do not use for real operating or safety decisions. {own
             ? "Fuel is a rough estimate."
             : "Shovel positions are assumed, slopes are smoothed to 12% at most, and fuel is a rough estimate."}
+          {own && mine.assumptions?.length ? ` Notes from the original map, before any edits: ${mine.assumptions.join(" ")}` : ""}
           {own && mine.licence && ` Map data: ${mine.licence}`}
         </p>
       </section>
 
       <div className="map-area">
-        <MineMapView mine={mine} own={own} plan={plan} closed={closed} start={start} end={end}
-          selectedRoad={selection?.kind === "road" ? selection.id : null}
+        <MineMapView mine={mine} own={opened !== null} plan={editing ? null : plan} closed={closed} start={start} end={end}
+          editing={editing} onEditing={setEditing}
+          selectedRoad={editing ? (editing.picked && "road" in editing.picked ? editing.picked.road : null)
+            : selection?.kind === "road" ? selection.id : null}
           onRoad={(id) => setSelection({ kind: "road", id })}
           onPlace={(id) => setSelection({ kind: "place", id })} />
-        <Legend mine={mine} plan={plan} />
-        {selection && (
+        <Legend mine={mine} plan={editing ? null : plan} />
+        {selection && !editing && (
           <Details selection={selection} mine={mine} closed={closed} onToggleRoad={toggleRoad}
             onStart={setStart} onEnd={setEnd} onDismiss={() => setSelection(null)} />
         )}
@@ -316,11 +400,12 @@ function Legend({ mine, plan }: { mine: MineMap; plan: Plan | null }) {
       {plan && !plan.same_route && <p><i className="key key-shortest" />Shortest</p>}
       <p><i className="key key-closed" />Closed by you</p>
       <p><i className="key key-blocked" />Not for trucks</p>
-      <div className="heights">
+      {mine.roads.some((r) => r.one_way) && <p><i className="key-one-way" />One way</p>}
+      {mine.roads.length > 0 && <div className="heights">
         <span>{Math.round(low)} m</span>
         {HEIGHT_COLOURS.map((colour) => <i key={colour} style={{ background: colour }} />)}
         <span>{Math.round(high)} m</span>
-      </div>
+      </div>}
     </div>
   );
 }

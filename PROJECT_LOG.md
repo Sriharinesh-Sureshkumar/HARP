@@ -914,3 +914,54 @@ refused with a message.
 **Added the same day:** opening a map with an old copy of the API still running said the
 server did not answer. It did answer, but did not know the new call. The page now says to
 restart the server. `npm test`: 26 passed.
+
+---
+
+## 2026-12-30: Task 16, draw and edit roads on the website
+
+**Owner's decision:** type a height at each junction, with an even slope between. The other
+options were a height at every point (accurate but slow to draw) and looking up real ground
+heights (needs an outside service, and the ground may have changed since it was surveyed).
+
+**What was built**
+- Draw a road by clicking its bends. Clicking an existing road or junction joins it, and its
+  height is then filled in. Other ends need a typed height.
+- The slope is shown while typing, with a warning above the truck's limit.
+- A warning when a drawn road crosses another without joining it.
+- Add and remove places. Change a road's surface or direction, or delete it. Change a
+  junction's height. Undo each change.
+- Start from Bingham Canyon, an opened map or an empty one. An edited Bingham map is named
+  "My copy of" and keeps its licence and notes.
+- Save the map as a HARP file, which the website and the `harp` command can both open. The
+  page asks before unsaved changes are lost.
+- One-way roads now show an arrow.
+
+**How it works**
+- Editing happens in the browser (`web/src/edit.ts`). The route is planned, and the map
+  checked by the server, once editing is finished.
+- Joining the middle of a road cuts it in two at a new junction. If it was closed, both halves
+  stay closed.
+- A changed junction height is spread evenly along each road there. An even slope stays even,
+  and a surveyed road keeps its small hills.
+- Each change makes a new map and keeps the old one, so undo is just going back.
+
+**Checks**
+- 45 website tests, with slopes and cuts worked out by hand. One makes 300 random changes and
+  checks after each that every road still meets its junctions.
+- A mine drawn in the browser and saved gives the same route in the terminal: 0.79 km, 3.3 min.
+- In the browser: drawing, joining, places, heights, undo, editing Bingham, and phone layout.
+
+**Also changed**
+- Maps keep their notes and how certain each place is when opened. Task 15 listed this as lost.
+- The README starts the API with `--reload`, so it cannot be left running old code.
+
+**Known limits**
+- Points on a finished road cannot be dragged. Delete the road and draw it again.
+- Hills between junctions are missed unless a junction is added there.
+- Drawing needs a mouse or touch. With only a keyboard, use map files.
+
+**Files:** added `web/src/edit.ts`, `web/src/MapEditor.tsx` and tests. Changed the website,
+`harp/loader.py`, `harp/network.py`, `tests/test_api.py` and `README.md`.
+
+**Commands and results:** `npm test`: 45 passed. `npm run build`: succeeded.
+`python -m pytest -q`: 247 passed, 1 expected failure (road 2).

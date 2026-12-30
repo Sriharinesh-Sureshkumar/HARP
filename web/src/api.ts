@@ -11,6 +11,7 @@ export interface Road {
   surface: string;
   blocked: string | null; // why nobody may use it
   points: Point[];
+  speed_limit_kmh?: number | null;
 }
 
 export interface Place {
@@ -28,12 +29,17 @@ export interface MineMap {
   places: Place[];
   speed_limit_kmh?: number;
   licence?: string;
+  assumptions?: string[];
+  point_columns?: string[];
 }
 
-export interface OpenedMap {
-  map: MineMap;
+export interface Warnings {
   warnings: string[];
   more_warnings: number;
+}
+
+export interface OpenedMap extends Warnings {
+  map: MineMap;
 }
 
 export interface MapFile {
@@ -101,6 +107,8 @@ const send = <T>(path: string, body: unknown, signal?: AbortSignal) =>
   });
 
 export const getPlan = (settings: TripSettings, signal: AbortSignal) => send<Plan>("/api/plan", settings, signal);
+
+export const checkMap = (map: MineMap, signal: AbortSignal) => send<Warnings>("/api/check", { map }, signal);
 
 /** The server reads the files, so the rules for a map live in one place. */
 export const openMap = (files: MapFile[]) => send<OpenedMap>("/api/open", { files });

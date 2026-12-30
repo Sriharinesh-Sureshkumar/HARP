@@ -38,7 +38,8 @@ Useful options: `--driving ultra-safe`, `--close ROAD`, `--speed-limit KMH`,
 
 HARP reads maps from a spreadsheet (CSV) or its own JSON format, and explains what
 is wrong with a map it cannot use. On the website, choose "Open your own map" and pick
-your roads and places files together. In the terminal, add `--map roads.csv places.csv`
+your roads and places files together, or draw a map there with "Draw a new map". You can
+also edit any map, including Bingham Canyon, and save it as a file. In the terminal, add `--map roads.csv places.csv` (or `--map my_mine.json`)
 after the start and end of `harp route`. See [examples/README.md](examples/README.md).
 
 ## Development
@@ -49,10 +50,11 @@ python -m venv .venv
 .venv\Scripts\python -m pytest
 ```
 
-To run the API that the website will use, then open http://127.0.0.1:8000:
+To run the API that the website uses, then open http://127.0.0.1:8000. `--reload` restarts
+it whenever the code changes:
 
 ```powershell
-.venv\Scripts\python -m uvicorn api.main:app --port 8000
+.venv\Scripts\python -m uvicorn api.main:app --port 8000 --reload --reload-dir api --reload-dir harp
 ```
 
 With the API running, start the website in a second terminal, then open

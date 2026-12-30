@@ -46,6 +46,7 @@ class Place:
     kind: str
     junction: str
     note: str = ""
+    certainty: str = ""  # such as "assumed", when the map says so
 
 
 @dataclass
@@ -57,6 +58,7 @@ class Network:
     speed_limit_kmh: float = SPEED_LIMIT_KMH  # for roads without their own limit
     traction: float = TRACTION  # tyre grip, 0 to 1
     licence: str = ""  # who to credit for the map data
+    assumptions: list = field(default_factory=list)  # sentences to show beside results
     rolling_percent: dict = field(default_factory=lambda: dict(ROLLING_PERCENT))  # for each surface
 
     def reachable(self, start, ignore_one_way=False, ignore_blocked=False):

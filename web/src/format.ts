@@ -53,6 +53,12 @@ export function roadFacts(road: Road): { metres: number; steepest: number } {
   return { metres, steepest };
 }
 
+/** A height in metres, or null when the text is not one. The range covers any mine on Earth. */
+export function readHeight(text: string): number | null {
+  const value = Number(text);
+  return text.trim() && value >= -1000 && value <= 9000 ? value : null;
+}
+
 /** Dark at the bottom of the pit, pale at the top. */
 export const HEIGHT_COLOURS = ["#2f3e46", "#46606b", "#62808b", "#829da6", "#a3b7bd"];
 

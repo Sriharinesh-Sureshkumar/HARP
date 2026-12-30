@@ -157,7 +157,8 @@ def read_harp(data):
         problems.append("'places' must be a list, with each place in curly brackets.")
         listed = []
     for p in listed:
-        place = Place(str(p.get("id")), p.get("kind"), str(p.get("junction")), p.get("note", ""))
+        place = Place(str(p.get("id")), p.get("kind"), str(p.get("junction")), p.get("note", ""),
+                      str(p.get("certainty") or ""))
         if place.id in places:
             problems.append(f"There are two places called '{place.id}'.")
         if place.kind not in PLACE_KINDS:
@@ -166,6 +167,7 @@ def read_harp(data):
             problems.append(f"Place '{place.id}' uses junction '{place.junction}', which does not exist.")
         places[place.id] = place
 
+    assumptions = data.get("assumptions")
     speed_limit = number(data.get("speed_limit_kmh", SPEED_LIMIT_KMH))
     traction = number(data.get("traction", TRACTION))
     if speed_limit is None or speed_limit <= 0:
@@ -179,7 +181,7 @@ def read_harp(data):
     if problems:
         raise MapError(problems)
     return Network(str(data.get("name", "Unnamed map")), junctions, roads, places, speed_limit, traction,
-                   str(data.get("licence") or ""))
+                   str(data.get("licence") or ""), [str(a) for a in assumptions] if isinstance(assumptions, list) else [])
 
 
 def to_harp(network):
@@ -187,6 +189,7 @@ def to_harp(network):
     return {
         "name": network.name,
         "licence": network.licence,
+        "assumptions": network.assumptions,
         "speed_limit_kmh": network.speed_limit_kmh,
         "traction": network.traction,
         "point_columns": ["x", "y", "height"],
@@ -195,7 +198,8 @@ def to_harp(network):
                    "one_way": r.one_way, "surface": r.surface, "blocked": str(r.blocked) if r.blocked else None,
                    "speed_limit_kmh": r.speed_limit_kmh, "points": [list(p) for p in r.points]}
                   for r in network.roads.values()],
-        "places": [{"id": p.id, "kind": p.kind, "junction": p.junction, "note": str(p.note or "")}
+        "places": [{"id": p.id, "kind": p.kind, "junction": p.junction, "note": str(p.note or ""),
+                    "certainty": p.certainty}
                    for p in network.places.values()],
     }
 

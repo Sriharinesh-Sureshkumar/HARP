@@ -34,6 +34,7 @@ class Road:
     name: str | None = None
     speed_limit_kmh: float | None = None  # None: use the site limit
     design: list | None = None  # how it was drawn: corners with a radius. Only the website uses it
+    width: float | None = None  # metres of driving surface. None: use the rule in width.py
 
     @property
     def length(self):
@@ -124,7 +125,7 @@ class Network:
         for start, end, points in ((road.start, new, before + [point]), (new, road.end, [point] + after)):
             id = unused(f"{road.id}.1", self.roads)
             self.roads[id] = Road(id, start, end, points, road.one_way, road.surface, road.blocked,
-                                  road.name, road.speed_limit_kmh)
+                                  road.name, road.speed_limit_kmh, width=road.width)
         return new
 
 

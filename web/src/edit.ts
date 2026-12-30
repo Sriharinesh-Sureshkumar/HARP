@@ -46,6 +46,7 @@ export interface NewRoad {
   sketch: SketchPoint[];
   surface: string;
   oneWay: boolean;
+  width?: number | null;
 }
 
 export const NORMAL_RADIUS_M = 50; // assumed: a starting value to change, not a design standard
@@ -226,7 +227,7 @@ export function addRoad(draft: Draft, road: NewRoad): Draft {
   const to = junctionAt(from.draft, last.x, last.y, last.height!);
   const { map, closed } = to.draft;
   const made: Road = {
-    id: road.id, name: null, from: from.junction, to: to.junction, one_way: road.oneWay, surface: road.surface, blocked: null,
+    id: road.id, name: null, from: from.junction, to: to.junction, one_way: road.oneWay, surface: road.surface, blocked: null, width: road.width ?? null,
     ...build([{ ...map.junctions[from.junction]!, radius: 0 }, ...design.slice(1, -1), { ...map.junctions[to.junction]!, radius: 0 }]),
   };
   return { closed, map: { ...map, roads: [...map.roads, made] } };
@@ -301,6 +302,9 @@ const changeRoads = ({ map, closed }: Draft, change: (road: Road) => Road): Draf
 
 export const setSurface = (draft: Draft, id: string, surface: string) =>
   changeRoads(draft, (road) => (road.id === id ? { ...road, surface } : road));
+
+export const setWidth = (draft: Draft, id: string, width: number | null) =>
+  changeRoads(draft, (road) => (road.id === id ? { ...road, width } : road));
 
 export const setOneWay = (draft: Draft, id: string, one_way: boolean) =>
   changeRoads(draft, (road) => (road.id === id ? { ...road, one_way } : road));

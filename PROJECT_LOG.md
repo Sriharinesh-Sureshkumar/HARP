@@ -1068,3 +1068,66 @@ version 2. For other maps, the ground surface is still for later.
 **Commands and results:** `npm test`: 78 passed. `npm run build`: succeeded, with a note that the
 3D file is over 500 kB before compression. `python -m pytest -q`: 249 passed, 1 expected failure
 (road 2).
+
+---
+
+## 2026-12-30: Task 19, road widths and realistic 3D roads
+
+**Why:** roads need a real width before trucks can be shown driving on them.
+
+**Options and the owner's choices**
+- Where widths come from: a published rule that can be changed for each road. The other choices
+  were typing every width, or one width for all roads.
+- How realistic roads are made: shapes built by our own code. The other choice was downloaded
+  models. No clearly licensed Cat 777 model was found, so the truck will also be built in code.
+- What width does: it is shown and checked, but does not change travel times. Passing and
+  waiting belong to the truck simulation.
+- Order: widths and realistic roads, then Bingham's ground surface, then moving trucks.
+
+**The width rule**
+- Width = (1.5 x lanes + 0.5) x truck width, from Tannant and Regensburg, "Guidelines for Mine
+  Haul Road Design" (2001), page 17. It covers the driving surface only.
+- The Cat 777 is 6.687 m wide (its specification sheet, page 9, Operating Width, X Body). So one
+  way needs 13.4 m and two ways need 23.4 m.
+- **None of Bingham's road widths are measured.** OpenStreetMap gives none for these roads, so
+  they all use the rule. The page says they are assumed. The real roads may be wider.
+
+**What was built**
+- An optional `width` for each road in HARP files and spreadsheets, from 3 to 100 m.
+- A width box in the editor. Blank means the rule. A road that is too narrow gets a warning.
+- A "Schematic" and "Realistic" switch in 3D. Realistic roads have their true width, gravel with
+  wheel tracks, a safety berm (earth bank) on each side, and a short earth slope below.
+- Berms are 1.8 m high: 2/3 of the tyre diameter (same guide, page 27). They open at junctions.
+
+**Assumed, for drawing only:** tyre diameter 2.7 m (BKT lists 2.65 to 2.72 m for this size), a
+0.6 m flat top on berms, a 4 m earth slope, and where the wheel tracks are.
+
+**Problems and fixes**
+- In the text copied from the specification sheet, the names and values were one row apart.
+  Operating Width first looked like 9.95 m. The first name had only column titles beside it and the
+  last value had no name, so every value belongs to the name one row above it.
+- Zooming flew past a high road to the ground far below. It now goes to the road near the mouse.
+- Roads meeting at a slight angle had thin gaps. Their edges now meet when two roads join.
+
+**Checks**
+- The rule gives 32 m for a truck 9.15 m wide, the same as the guide's own example.
+- A test gives a map widths of 8 m, 60 m and none. Time and distance stay the same.
+- Berm positions, heights and openings are checked against positions worked out by hand.
+- In the browser: Bingham, a mine with narrow, wide and closed roads, the editor, and undo. On a
+  phone screen, only the layout was checked. Building all of Bingham took about 0.25 s on one
+  laptop.
+
+**Known limits**
+- Curves need extra width, and roads need a slight side slope for water. Neither is included.
+- Small gaps can still show in berms where three or more roads meet.
+- Earth slopes stop after 4 m, with thin posts below. Full slopes would bury the lower roads of a
+  switchback. Bingham's ground surface is the next task.
+
+**Files:** added `harp/width.py`, `harp/data/road_width.json`, `web/src/width.ts`,
+`web/src/realroads.ts` and its test. Changed `harp/checker.py`, `harp/loader.py`,
+`harp/network.py`, `harp/data/cat_777.json`, `tests/test_maps.py`, `examples/README.md`,
+`README.md`, and in `web/src`: `App.tsx`, `MapEditor.tsx`, `MineView3D.tsx`, `api.ts`, `edit.ts`,
+`edit.test.ts`, `roads3d.ts`.
+
+**Commands and results:** `python -m pytest -q`: 253 passed, 1 expected failure (road 2).
+`npm test`: 89 passed. `npm run build`: succeeded, with the same size note as Task 18.

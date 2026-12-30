@@ -9,8 +9,11 @@ from pathlib import Path
 import pytest
 
 from harp.checker import check, main
-from harp.loader import load_bingham, load_map, read_harp, to_harp
+from harp.compare import compare, prepare
+from harp.loader import load_bingham, load_map, read_files, read_harp, to_harp
 from harp.network import MapError
+from harp.truck import load_truck
+from harp.width import least_width, road_width
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 ROADS_CSV = EXAMPLES / "small_mine_roads.csv"
@@ -262,3 +265,53 @@ def test_a_long_straight_is_not_missing_data_when_it_was_designed():
     assert any("900 m apart" in w for w in check(read_harp(data)))
     data["roads"][0]["design"] = [{"x": 0, "y": 0, "radius": 0, "height": 0}, {"x": 900, "y": 0, "radius": 0, "height": 9}]
     assert not any("apart" in w for w in check(read_harp(data)))
+
+
+def test_the_width_rule_matches_the_guide():
+    # The guide's own example: a 9.15 m wide truck needs a 32 m two-lane road.
+    assert least_width(False) / 6.687 * 9.15 == pytest.approx(32, abs=0.1)
+    assert least_width(True) == pytest.approx(13.374)
+    assert least_width(False) == pytest.approx(23.4045)
+
+
+def test_widths_are_kept_checked_and_warned_about():
+    def load(width, one_way=False):
+        data = square()
+        data["roads"][0].update(width=width, one_way=one_way)
+        return read_harp(data)
+
+    def narrow(network):
+        return [w for w in check(network) if "should be at least" in w]
+
+    assert road_width(load(None).roads["r"]) == least_width(False)
+    assert road_width(load(30).roads["r"]) == 30
+    assert read_harp(json.loads(json.dumps(to_harp(load(18.5))))).roads["r"].width == 18.5
+    assert narrow(load(None)) == narrow(load(23.4)) == narrow(load(15, one_way=True)) == []
+    assert "at least 23.4 m" in narrow(load(15))[0]
+    for wrong in (0, 2, 101, "wide", True):
+        with pytest.raises(MapError, match="width from 3 to 100"):
+            load(wrong)
+
+
+def test_a_spreadsheet_can_give_widths():
+    def load(width):
+        rows = f"road,x,y,height,width\nr,0,0,0,{width}\nr,50,0,2,\nr,100,0,4,\nside,50,0,2,\nside,50,60,2,"
+        return read_files([("roads.csv", rows)])
+
+    network = load("28")
+    assert {r.id: r.width for r in network.roads.values()} == {"r.1": 28, "r.2": 28, "side": None}
+    network.add_place("shovel", "shovel", 25, 0)  # cuts the road in two
+    assert [r.width for r in network.roads.values()].count(28) == 3
+    with pytest.raises(MapError, match="width must be a number from 3 to 100"):
+        load("1")
+
+
+def test_width_does_not_change_travel_times():
+    def plan(width):
+        network = load_map(EXAMPLES / "small_mine_roads.csv", EXAMPLES / "small_mine_places.csv")
+        for road in network.roads.values():
+            road.width = width
+        fastest = compare(prepare(network, load_truck(), "loaded"), "shovel 1", "crusher").fastest
+        return fastest.seconds, fastest.metres
+
+    assert plan(None) == plan(8) == plan(60)

@@ -1,0 +1,18 @@
+{
+  "note": "How wide a haul road should be, as multiples of the widest truck that uses it. This is the driving surface only, on straight roads. Curves need more.",
+  "source": {
+    "title": "Tannant and Regensburg, Guidelines for Mine Haul Road Design, 2001",
+    "url": "https://res.cloudinary.com/dun3slcfg/image/upload/v1692768901/cloud-files/Haul_Road_Design_Guidelines.pdf",
+    "page": 17,
+    "rule": "width = (1.5 x lanes + 0.5) x truck width"
+  },
+  "per_lane": 1.5,
+  "extra": 0.5,
+  "berm": {
+    "note": "Page 27 of the same guide: about 2/3 of the tyre diameter high, with sides as steep as 1 to 1.",
+    "height_per_tire_diameter": 0.6667,
+    "side_run_per_rise": 1,
+    "crest_m": 0.6,
+    "crest_note": "Assumed, for drawing only."
+  }
+}

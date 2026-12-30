@@ -12,6 +12,7 @@ export interface Road {
   blocked: string | null; // why nobody may use it
   points: Point[];
   speed_limit_kmh?: number | null;
+  width?: number | null; // metres of driving surface. null: use the rule in width.ts
   design?: Corner[] | null; // how it was drawn, so it can be changed later. Trucks only use the points
 }
 

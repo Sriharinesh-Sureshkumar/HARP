@@ -6,10 +6,11 @@ import type { Corner, MineMap, Place } from "./api";
 import { heightsOf, pointsOf, shapeOf, tightBends } from "./curve";
 import {
   addPlace, addRoad, afterClick, aim, beginEditing, crossings, designOf, JOIN_M, MOST_SLOPE, newRoadName, readDirection,
-  readLength, readRadius, readSlope, removePlace, removeRoad, reverseRoad, setCorners, setHeight, setOneWay, setSurface,
+  readLength, readRadius, readSlope, removePlace, removeRoad, reverseRoad, setCorners, setHeight, setOneWay, setSurface, setWidth,
   slopeInto, type Draft, type Editing, type Spot, type Tool,
 } from "./edit";
 import { distance, placeName, readHeight, roadFacts } from "./format";
+import { isNarrow, LEAST_WIDTH_M, MOST_WIDTH_M, readWidth, ruleWidth, TRUCK_WIDTH_M } from "./width";
 
 interface Props {
   draft: Draft;
@@ -158,16 +159,18 @@ function RoadForm(props: Props) {
   const [name, setName] = useState(() => newRoadName(draft.map));
   const [surface, setSurfaceId] = useState("B");
   const [oneWay, setOneWayOn] = useState(false);
+  const [widthText, setWidthText] = useState("");
+  const width = readWidth(widthText);
   const id = name.trim();
   const taken = draft.map.roads.some((road) => road.id === id);
   const crossed = crossings(draft.map, sketch);
-  const ready = heightsOf(sketch, shapeOf(sketch)) !== null && id !== "" && !taken;
+  const ready = heightsOf(sketch, shapeOf(sketch)) !== null && id !== "" && !taken && width !== undefined;
   const again = () => onEditing(beginEditing("road", radiusText));
 
   const add = (event: FormEvent) => {
     event.preventDefault();
     if (!ready) return;
-    onChange(addRoad(draft, { id, sketch, surface, oneWay }));
+    onChange(addRoad(draft, { id, sketch, surface, oneWay, width }));
     again();
   };
 
@@ -197,6 +200,7 @@ function RoadForm(props: Props) {
       </label>
       <SurfaceField value={surface} onChange={setSurfaceId} />
       <Tick checked={oneWay} onChange={setOneWayOn}>One way, from start to end</Tick>
+      <WidthField text={widthText} oneWay={oneWay} onText={setWidthText} />
       <div className="buttons">
         <button className="main-button" disabled={!ready}>Add road</button>
         <button type="button" className="quiet-button" onClick={again}>Discard</button>
@@ -248,6 +252,37 @@ function SurfaceField({ value, onChange }: { value: string; onChange: (surface: 
         {surfaces.map((s) => <option key={s.id} value={s.id}>{s.id}: {s.description}</option>)}
       </select>
     </label>
+  );
+}
+
+function WidthField({ text, oneWay, onText }: { text: string; oneWay: boolean; onText: (text: string) => void }) {
+  const width = readWidth(text);
+  return (
+    <>
+      <NumberBox label="Width (m)" text={text} hint={`${ruleWidth(oneWay).toFixed(1)} for a Cat 777`} onText={onText}
+        error={width === undefined && `Enter a width from ${LEAST_WIDTH_M} to ${MOST_WIDTH_M}.`} />
+      {isNarrow(width ?? null, oneWay) && (
+        <p className="problem">
+          Too narrow for {oneWay ? "one-way" : "two-way"} traffic. A truck {TRUCK_WIDTH_M.toFixed(1)} m wide needs at
+          least {ruleWidth(oneWay).toFixed(1)} m. Routes and times do not check this.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** The width of a finished road, saved with a button so that half-typed numbers are not kept. */
+function RoadWidth({ now, oneWay, onSave }: { now: number | null; oneWay: boolean; onSave: (width: number | null) => void }) {
+  const [text, setText] = useState(now === null ? "" : String(now));
+  const width = readWidth(text);
+  return (
+    <form className="fields" onSubmit={(event) => {
+      event.preventDefault();
+      if (width !== undefined && width !== now) onSave(width);
+    }}>
+      <WidthField text={text} oneWay={oneWay} onText={setText} />
+      {width !== now && <button className="main-button" disabled={width === undefined}>Save width</button>}
+    </form>
   );
 }
 
@@ -327,6 +362,7 @@ function ChangeRoad({ draft, editing, steepest: limit, onEditing, onChange, id }
       )}
       <SurfaceField value={road.surface} onChange={(surface) => onChange(setSurface(draft, id, surface))} />
       <Tick checked={road.one_way} onChange={(on) => onChange(setOneWay(draft, id, on))}>One way</Tick>
+      <RoadWidth key={`${id} ${road.width}`} now={road.width ?? null} oneWay={road.one_way} onSave={(width) => onChange(setWidth(draft, id, width))} />
       <div className="buttons">
         <button className="main-button" onClick={() => { onChange(removeRoad(draft, id)); onEditing({ ...editing, picked: null }); }}>
           Delete road

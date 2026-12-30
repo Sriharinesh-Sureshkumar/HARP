@@ -22,6 +22,7 @@ One row for each point along a road, in driving order.
 | `one_way` | no | `yes` or `no`. `yes` means first row to last row only |
 | `surface` | no | `A` to `H` from `harp/data/surfaces.json`. Blank means `B` |
 | `speed_limit` | no | km/h. Blank means the site limit, 50 km/h unless changed |
+| `width` | no | Width of the driving surface in metres, 3 to 100. Blank means 13.4 m for one way and 23.4 m for two ways, a rule for a Cat 777. It does not change travel times |
 | `blocked` | no | Any text blocks the road and is kept as the reason |
 
 The optional columns only need filling in once for each road.

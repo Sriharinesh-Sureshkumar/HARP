@@ -36,12 +36,13 @@ function addCorner(shape: Shape3, at: Spot3, offset: Spot3, colour: Spot3): numb
 }
 
 /** Leaves out points directly above or on top of the one before, which have no direction. */
-const spread = (line: Spot3[]) => line.filter((p, i) => i === 0 || Math.hypot(p[0] - line[i - 1]![0], p[2] - line[i - 1]![2]) > 1e-6);
+export const spread = (line: Spot3[]) => line.filter((p, i) => i === 0 || Math.hypot(p[0] - line[i - 1]![0], p[2] - line[i - 1]![2]) > 1e-6);
 
-/** A flat strip along a road, one width wide. "lift" raises it, so a route sits on top of its road. */
-export function addRibbon(shape: Shape3, points: Spot3[], paint: Paint, wide = 1, lift = 0): void {
-  const line = spread(points);
-  if (line.length < 2) return;
+/**
+ * For each point, how to reach the right edge of a road two metres wide: [east, south]. At a corner
+ * the edge is further out, so that both pieces stay equally wide. Sharp corners are held to twice.
+ */
+export function edgeSteps(line: Spot3[]): [number, number][] {
   // The direction to the right of each piece, seen from above.
   const rights = line.slice(1).map((b, i) => {
     const a = line[i]!;
@@ -49,13 +50,22 @@ export function addRibbon(shape: Shape3, points: Spot3[], paint: Paint, wide = 1
     const size = Math.hypot(dx, dz);
     return [-dz / size, dx / size] as const;
   });
-  line.forEach((p, i) => {
+  return line.map((_, i) => {
     const [before, after] = [rights[Math.max(0, i - 1)]!, rights[Math.min(rights.length - 1, i)]!];
-    let [x, z] = [before[0] + after[0], before[1] + after[1]];
-    // At a corner the edge is further out, so that both pieces stay one width wide. Sharp corners are held to twice.
+    const [x, z] = [before[0] + after[0], before[1] + after[1]];
     const square = x * x + z * z;
     const reach = square > 1e-9 ? Math.min(2 / square, 2 / Math.sqrt(square)) : 0;
-    [x, z] = reach ? [x * reach, z * reach] : [after[0], after[1]];
+    return reach ? [x * reach, z * reach] : [after[0], after[1]];
+  });
+}
+
+/** A flat strip along a road, one width wide. "lift" raises it, so a route sits on top of its road. */
+export function addRibbon(shape: Shape3, points: Spot3[], paint: Paint, wide = 1, lift = 0): void {
+  const line = spread(points);
+  if (line.length < 2) return;
+  const steps = edgeSteps(line);
+  line.forEach((p, i) => {
+    const [x, z] = steps[i]!;
     const colour = paint(p[1]);
     const left = addCorner(shape, p, [(-x * wide) / 2, lift, (-z * wide) / 2], colour);
     addCorner(shape, p, [(x * wide) / 2, lift, (z * wide) / 2], colour);
@@ -104,6 +114,19 @@ function along(line: Spot3[], metres: number): { at: Spot3; east: number; south:
     left -= size;
   }
   return null;
+}
+
+/** The line with extra points, so that none are more than "gap" metres apart. */
+export function filled(line: Spot3[], gap: number): Spot3[] {
+  return line.flatMap((b, i) => {
+    if (i === 0) return [b];
+    const a = line[i - 1]!;
+    const pieces = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / gap - 1e-9));
+    return Array.from({ length: pieces }, (_, k): Spot3 => {
+      const t = (k + 1) / pieces;
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+    });
+  });
 }
 
 /** Tops of the posts that hold a road up: both ends, and evenly between them, at most "gap" metres apart. */

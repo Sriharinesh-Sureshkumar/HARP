@@ -13,6 +13,7 @@ from pathlib import Path
 from harp.network import JOIN_M, ROLLING_PERCENT, SPEED_LIMIT_KMH, TRACTION, MapError, Network, Place, Road
 
 PLACE_KINDS = ("shovel", "crusher", "dump", "parking", "other")
+LEAST_WIDTH_M, MOST_WIDTH_M = 3, 100  # anything else is probably a typing mistake
 MAX_HEIGHT_GAP_M = 1.0  # roads that meet may differ in height by this much
 
 BYTE_MARK = "\ufeff"  # an invisible mark Excel puts at the start of a file
@@ -90,6 +91,10 @@ def number(value):
     return result if math.isfinite(result) else None
 
 
+def good_width(value):
+    return value is not None and LEAST_WIDTH_M <= value <= MOST_WIDTH_M
+
+
 def check_units(points, problems):
     """Latitude and longitude typed in place of metres would shrink the mine to nothing."""
     xs, ys = [p[0] for p in points], [p[1] for p in points]
@@ -122,7 +127,7 @@ def read_harp(data):
         points = [tuple(number(v) for v in p[:3]) if isinstance(p, list) and len(p) >= 3 else (None,) for p in rows]
         road = Road(id, str(r.get("from")), str(r.get("to")), points, r.get("one_way", False),
                     str(r.get("surface", "B")), r.get("blocked") or None, r.get("name"),
-                    r.get("speed_limit_kmh"), read_design(r.get("design"), points))
+                    r.get("speed_limit_kmh"), read_design(r.get("design"), points), r.get("width"))
         found = []
         if id in roads:
             found.append("is listed twice")
@@ -138,6 +143,10 @@ def read_harp(data):
             road.speed_limit_kmh = number(road.speed_limit_kmh)
             if not road.speed_limit_kmh or road.speed_limit_kmh < 0:
                 found.append("needs a speed limit above 0")
+        if road.width is not None:
+            road.width = number(road.width)
+            if not good_width(road.width):
+                found.append(f"needs a width from {LEAST_WIDTH_M} to {MOST_WIDTH_M} m")
         for junction in (road.start, road.end):
             if junction not in data["junctions"]:
                 found.append(f"uses junction '{junction}', which does not exist")
@@ -212,7 +221,7 @@ def to_harp(network):
         "junctions": {id: dict(zip(("x", "y", "height"), point)) for id, point in network.junctions.items()},
         "roads": [{"id": r.id, "name": None if r.name is None else str(r.name), "from": r.start, "to": r.end,
                    "one_way": r.one_way, "surface": r.surface, "blocked": str(r.blocked) if r.blocked else None,
-                   "speed_limit_kmh": r.speed_limit_kmh, "design": r.design, "points": [list(p) for p in r.points]}
+                   "speed_limit_kmh": r.speed_limit_kmh, "width": r.width, "design": r.design, "points": [list(p) for p in r.points]}
                   for r in network.roads.values()],
         "places": [{"id": p.id, "kind": p.kind, "junction": p.junction, "note": str(p.note or ""),
                     "certainty": p.certainty}
@@ -263,8 +272,8 @@ def read_csv(roads_file, places_file=None):
             problems.append(f"{where}: x, y and height must all be numbers.")
             continue
         every_point.append(point)
-        road = drawn.setdefault(row["road"], {"points": [], "one_way": "", "surface": "", "blocked": "", "speed_limit": ""})
-        for key in ("one_way", "surface", "blocked", "speed_limit"):
+        road = drawn.setdefault(row["road"], {"points": [], "one_way": "", "surface": "", "blocked": "", "speed_limit": "", "width": ""})
+        for key in ("one_way", "surface", "blocked", "speed_limit", "width"):
             value = row.get(key, "")
             if value and road[key] and value != road[key]:
                 problems.append(f"{where}: road '{row['road']}' has two different values for {key}.")
@@ -287,6 +296,8 @@ def read_csv(roads_file, places_file=None):
             problems.append(f"Road '{id}' has unknown surface '{road['surface']}' (use {', '.join(sorted(SURFACES))}).")
         if road["speed_limit"] and (number(road["speed_limit"]) or 0) <= 0:
             problems.append(f"Road '{id}': speed_limit must be a number above 0.")
+        if road["width"] and not good_width(number(road["width"])):
+            problems.append(f"Road '{id}': width must be a number from {LEAST_WIDTH_M} to {MOST_WIDTH_M} (metres).")
     if not drawn and not problems:
         problems.append("The map has no roads.")
     if problems:
@@ -355,5 +366,5 @@ def join_roads(name, drawn):
                 new += "'"
             roads[new] = Road(new, junctions[road["group"][a]], junctions[road["group"][b]], points,
                               road["one_way"].lower() == "yes", road["surface"], road["blocked"] or None, id,
-                              number(road["speed_limit"]))
+                              number(road["speed_limit"]), width=number(road["width"]))
     return Network(name, {j: groups[g]["point"] for g, j in junctions.items()}, roads, {})

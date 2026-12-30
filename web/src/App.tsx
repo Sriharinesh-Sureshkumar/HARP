@@ -6,6 +6,7 @@ import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRan
 import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
+import { widthOf } from "./width";
 
 // The 3D library is large, so it is only fetched when someone asks for 3D.
 const MineView3D = lazy(() =>
@@ -78,6 +79,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [gradeText, setGradeText] = useState("");
   const [selection, setSelection] = useState<Selection>(null);
   const [in3D, setIn3D] = useState(false);
+  const [realRoads, setRealRoads] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -301,13 +303,14 @@ function Planner({ original, opened, onOpen, onBingham }: {
         {in3D && (
           <Suspense fallback={<p className="view-message" role="status">Opening the 3D view…</p>}>
             <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={editing ? null : plan} closed={closed}
+              real={realRoads} onReal={setRealRoads}
               start={start} end={end} selectedRoad={selectedRoad}
               onRoad={(id) => setSelection({ kind: "road", id })}
               onPlace={(id) => setSelection({ kind: "place", id })} />
           </Suspense>
         )}
         {in3D && editing && <p className="view-hint">To draw or change roads, switch back to the map.</p>}
-        <Legend mine={mine} plan={editing ? null : plan} />
+        <Legend mine={mine} plan={editing ? null : plan} heights={!(in3D && realRoads)} />
         {selection && !editing && (
           <Details selection={selection} mine={mine} closed={closed} onToggleRoad={toggleRoad}
             onStart={setStart} onEnd={setEnd} onDismiss={() => setSelection(null)} />
@@ -402,6 +405,7 @@ function Details({ selection, mine, closed, onToggleRoad, onStart, onEnd, onDism
         <>
           <h2>{road.name && road.name !== road.id ? `${road.name} (${road.id})` : `Road ${road.id}`}</h2>
           <p>{distance(facts.metres)} long, steepest slope {facts.steepest.toFixed(1)}%{road.one_way && ", one way"}</p>
+          {!road.blocked && <p>{widthOf(road).toFixed(1)} m wide{road.width == null && " (assumed, the least for a Cat 777)"}</p>}
           {road.blocked ? (
             <p>Trucks cannot use this road: {road.blocked}.</p>
           ) : (
@@ -422,7 +426,7 @@ function Details({ selection, mine, closed, onToggleRoad, onStart, onEnd, onDism
   );
 }
 
-function Legend({ mine, plan }: { mine: MineMap; plan: Plan | null }) {
+function Legend({ mine, plan, heights }: { mine: MineMap; plan: Plan | null; heights: boolean }) {
   const [low, high] = useMemo(() => heightRange(mine.roads), [mine]);
   return (
     <div className="legend">
@@ -431,7 +435,7 @@ function Legend({ mine, plan }: { mine: MineMap; plan: Plan | null }) {
       <p><i className="key key-closed" />Closed by you</p>
       <p><i className="key key-blocked" />Not for trucks</p>
       {mine.roads.some((r) => r.one_way) && <p><i className="key-one-way" />One way</p>}
-      {mine.roads.length > 0 && <div className="heights">
+      {heights && mine.roads.length > 0 && <div className="heights">
         <span>{Math.round(low)} m</span>
         {HEIGHT_COLOURS.map((colour) => <i key={colour} style={{ background: colour }} />)}
         <span>{Math.round(high)} m</span>

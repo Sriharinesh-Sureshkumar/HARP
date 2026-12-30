@@ -9,6 +9,7 @@ import sys
 
 from harp.loader import load_map
 from harp.network import MapError, closest_point
+from harp.width import TRUCK_WIDTH_M, least_width
 
 STEEP_PERCENT = 15  # assumed: well above the 12% limit used for the Bingham map
 NEARLY_MEET_M = 10  # assumed: about one truck width
@@ -17,7 +18,7 @@ LONG_GAP_M = 100  # assumed: hills between two points this far apart would be mi
 
 def check(network):
     """Return a list of warnings in plain words. An empty list means none were found."""
-    return steep_roads(network) + long_gaps(network) + nearly_joined(network) + trips(network)
+    return steep_roads(network) + narrow_roads(network) + long_gaps(network) + nearly_joined(network) + trips(network)
 
 
 def steep_roads(network):
@@ -35,6 +36,18 @@ def steep_roads(network):
         if steepest > STEEP_PERCENT:
             amount = "a vertical step" if steepest == math.inf else f"a {steepest:.0f}% gradient"
             warnings.append(f"Road '{road.id}' has {amount}. Check its heights.")
+    return warnings
+
+
+def narrow_roads(network):
+    """Roads with a width on the map that is too small. Widths from the rule always pass."""
+    warnings = []
+    for road in network.roads.values():
+        least = least_width(road.one_way)
+        if not road.blocked and road.width and road.width < least - 0.05:
+            way = "one-way" if road.one_way else "two-way"
+            warnings.append(f"Road '{road.id}' is {road.width:g} m wide. A {way} road for a truck {TRUCK_WIDTH_M:.1f} m wide "
+                            f"should be at least {least:.1f} m.")
     return warnings
 
 

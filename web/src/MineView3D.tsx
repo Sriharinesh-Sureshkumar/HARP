@@ -9,11 +9,15 @@ import {
   addArrow, addDisc, addRibbon, boundsOf, centreOf, cornersAt, emptyShape, fitDistance, gridStep, postTops, toWorld,
   type Shape3, type Spot3,
 } from "./roads3d";
+import { addPatch, addSides, addSurface, emptyMesh, gravel, joinedSteps, roadLine, surfaceFinder, type Mesh3 } from "./realroads";
+import { BERM, ruleWidth, TRUCK_WIDTH_M, widthOf } from "./width";
 
 interface Props {
   mine: MineMap;
   own: boolean; // the user's map, not Bingham Canyon
   editing: boolean;
+  real: boolean; // roads at true width with gravel and berms, not coloured strips
+  onReal: (real: boolean) => void;
   plan: Plan | null;
   closed: string[];
   start: string;
@@ -25,6 +29,8 @@ interface Props {
 
 const ROAD_PX = 5; // how wide a road looks at the middle of the view
 const LEAST_WIDTH_M = 10; // close up, roads stop getting thinner than this
+const LEAST_ROUTE_M = 4; // on a realistic road the route is a stripe, so that the road still shows
+const ZOOM_PX = 120; // zooming goes to a road this close to the mouse, not to the ground far below it
 const CLICK_PX = 12;
 const MOST_STRETCH = 5;
 const VIEW_ANGLE = 40; // degrees, top to bottom
@@ -43,14 +49,15 @@ interface Stage {
   draw: () => void;
   look: (from: THREE.Vector3) => void;
   zoom: (times: number) => void;
+  setDepth: (metres: number) => void; // how far away the thing being looked at is
   turnNorth: () => void;
   stretch: (times: number) => void;
-  add: (shape: Shape3) => () => void; // returns how to remove it
+  add: (shape: Shape3, least?: number) => () => void; // "least" is the least width in metres. Returns how to remove it
   camera: THREE.PerspectiveCamera;
   canvas: HTMLCanvasElement;
 }
 
-export default function MineView3D({ mine, own, editing, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
+export default function MineView3D({ mine, own, editing, real, onReal, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const north = useRef<HTMLSpanElement>(null);
   const [stage, setStage] = useState<Stage | null>(null);
@@ -96,10 +103,11 @@ export default function MineView3D({ mine, own, editing, plan, closed, start, en
       const line = lines.get(road.id)!;
       const wide = road.blocked ? 0.35 : 1;
       const paint = road.blocked ? plain("#9aa8ac") : shut.has(road.id) ? plain("#a8322a") : byHeight;
+      const drawn = !real || Boolean(road.blocked); // roads not for trucks stay thin lines
       if (road.id === selectedRoad) addRibbon(roads, line, plain("#ffffff"), 3.5, -0.2);
-      addRibbon(roads, line, paint, wide);
-      for (const at of [line[0]!, line.at(-1)!]) addDisc(roads, at, paint, wide);
-      if (road.one_way && !road.blocked) addArrow(roads, line, plain("#1f2b33"), 1, 0.6);
+      if (drawn) addRibbon(roads, line, paint, wide);
+      if (drawn) for (const at of [line[0]!, line.at(-1)!]) addDisc(roads, at, paint, wide);
+      if (road.one_way && !road.blocked) addArrow(roads, line, plain("#1f2b33"), real ? 0.6 : 1, 0.6);
       if (road.blocked) continue;
       const below = line.map(([x, , z]): Spot3 => [x, floor, z]);
       addRibbon(shadows, below, plain("#c0cbca"), 1, 0);
@@ -114,11 +122,12 @@ export default function MineView3D({ mine, own, editing, plan, closed, start, en
     for (let z = far; z <= near + 1e-6; z += squares) grid.push(west, floor, z, east, floor, z);
 
     const removals = [
-      addLines(stage.world, grid, "#c9d3d2"), stage.add(shadows), addLines(stage.world, posts, "#b3c0c1"), stage.add(roads),
+      addLines(stage.world, grid, "#c9d3d2"), stage.add(shadows), addLines(stage.world, posts, real ? "#c9cbc2" : "#b3c0c1"), stage.add(roads),
     ];
+    if (real) removals.push(addRealRoads(stage.world, mine, lines, shut));
     stage.draw();
     return () => removals.forEach((remove) => remove());
-  }, [stage, mine, closed, selectedRoad]);
+  }, [stage, mine, closed, selectedRoad, real]);
 
   useEffect(() => {
     if (!stage || !plan) return;
@@ -128,10 +137,10 @@ export default function MineView3D({ mine, own, editing, plan, closed, start, en
     if (!plan.same_route) route(plan.shortest.points, "#0f766e", 2.6, 0.15);
     route(plan.fastest.points, "#1f2b33", 1.7, 0.3);
     route(plan.fastest.points, "#f7bd16", 1.15, 0.45);
-    const remove = stage.add(shape);
+    const remove = stage.add(shape, real ? LEAST_ROUTE_M : undefined);
     stage.draw();
     return remove;
-  }, [stage, plan]);
+  }, [stage, plan, real]);
 
   useEffect(() => {
     if (!stage) return;
@@ -159,6 +168,18 @@ export default function MineView3D({ mine, own, editing, plan, closed, start, en
     return () => labels.forEach((label) => label.removeFromParent());
   }, [stage, mine, start, end, editing]);
 
+  /** Zoom towards the road near this spot on the screen, if there is one. */
+  const aim = (x: number, y: number) => {
+    if (!stage) return;
+    const road = roadAt(stage, latest.current.mine, (p) => toWorld(p, centre), x, y, ZOOM_PX);
+    if (road) stage.setDepth(road.depth);
+  };
+  const zoom = (times: number) => {
+    if (!stage) return;
+    aim(stage.canvas.clientWidth / 2, stage.canvas.clientHeight / 2);
+    stage.zoom(times);
+  };
+
   // A click, not a drag, picks a place name or else the nearest road on the screen. Names let the
   // mouse through, so that a drag can start on one. With a keyboard they work as normal buttons.
   useEffect(() => {
@@ -175,14 +196,22 @@ export default function MineView3D({ mine, own, editing, plan, closed, start, en
       });
       if (name) return name.click();
       const frame = canvas.getBoundingClientRect();
-      const id = roadAt(stage, latest.current.mine, (p) => toWorld(p, centre), event.clientX - frame.left, event.clientY - frame.top);
-      if (id !== null) latest.current.onRoad(id);
+      const road = roadAt(stage, latest.current.mine, (p) => toWorld(p, centre), event.clientX - frame.left, event.clientY - frame.top);
+      if (road) latest.current.onRoad(road.id);
     };
+    // Runs before the zoom itself, because it listens on the way down to the canvas.
+    const wheel = (event: WheelEvent) => {
+      const frame = canvas.getBoundingClientRect();
+      aim(event.clientX - frame.left, event.clientY - frame.top);
+    };
+    const around = box.current!;
+    around.addEventListener("wheel", wheel, { capture: true, passive: true });
     canvas.addEventListener("pointerdown", down);
     canvas.addEventListener("click", click);
     return () => {
       canvas.removeEventListener("pointerdown", down);
       canvas.removeEventListener("click", click);
+      around.removeEventListener("wheel", wheel, { capture: true });
     };
   }, [stage]);
 
@@ -192,13 +221,22 @@ export default function MineView3D({ mine, own, editing, plan, closed, start, en
       <div ref={box} className="view-3d" role="group" aria-label={`3D view of ${mine.name}`} />
       {!mine.roads.length && <p className="view-message">There are no roads yet. Draw one on the map, then look at it here.</p>}
       <div className="view-zoom">
-        <button aria-label="Zoom in" onClick={() => stage?.zoom(0.7)}>+</button>
-        <button aria-label="Zoom out" onClick={() => stage?.zoom(1 / 0.7)}>−</button>
+        <button aria-label="Zoom in" onClick={() => zoom(0.7)}>+</button>
+        <button aria-label="Zoom out" onClick={() => zoom(1 / 0.7)}>−</button>
         <button aria-label="Turn to face north" title="Turn to face north" onClick={() => stage?.turnNorth()}>
           <span ref={north} className="north">N</span>
         </button>
       </div>
       <div className="view-controls">
+        <fieldset className="choices">
+          <legend>Road style</legend>
+          {[false, true].map((choice) => (
+            <label key={String(choice)}>
+              <input type="radio" name="road-style" checked={real === choice} onChange={() => onReal(choice)} />
+              <span>{choice ? "Realistic" : "Schematic"}</span>
+            </label>
+          ))}
+        </fieldset>
         <label>
           Height stretch: {stretch === 1 ? "none" : `${stretch} times`}
           <input type="range" min={1} max={MOST_STRETCH} step={0.5} value={stretch} onChange={(event) => setStretch(Number(event.target.value))} />
@@ -207,7 +245,8 @@ export default function MineView3D({ mine, own, editing, plan, closed, start, en
           <button className="quiet-button" onClick={() => stage?.look(FROM_SOUTH)}>Reset view</button>
           <button className="quiet-button" onClick={() => stage?.look(FROM_ABOVE)}>From above</button>
         </div>
-        {step > 0 && <p>Grid squares are {distance(step)}. Road width is not to scale.</p>}
+        {step > 0 && <p>Grid squares are {distance(step)}. {!real && "Road width is not to scale."}</p>}
+        {real && step > 0 && <p>{widthNote(mine)}</p>}
         <p className="view-help">Drag to turn, right-drag to move, scroll to zoom.</p>
         <p className="view-help-touch">Drag to turn. Use two fingers to move and zoom.</p>
         {!own && (
@@ -218,6 +257,15 @@ export default function MineView3D({ mine, own, editing, plan, closed, start, en
       </div>
     </>
   );
+}
+
+/** Says how much of what is shown was measured. */
+function widthNote(mine: MineMap): string {
+  const open = mine.roads.filter((road) => !road.blocked);
+  const given = open.filter((road) => road.width != null).length;
+  const rule = `the least a Cat 777 needs: ${ruleWidth(true).toFixed(1)} m one way, ${ruleWidth(false).toFixed(1)} m two ways`;
+  if (given === open.length) return "Roads have the widths set on the map.";
+  return `${given ? `${open.length - given} of ${open.length} road widths are` : "Road widths are"} assumed, at ${rule}.`;
 }
 
 const openRoads = (mine: MineMap) => {
@@ -246,16 +294,21 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
   canvas.setAttribute("aria-label", "Arrow keys move the view. Hold Shift to turn it.");
   controls.listenToKeyEvents(canvas);
 
-  const shapes = new Set<{ shape: Shape3; geometry: THREE.BufferGeometry }>();
+  // Light from the south-west and above, so that berms have a bright and a dark side.
+  const sun = new THREE.DirectionalLight("#fff4e0", 2.2);
+  sun.position.set(-0.6, 0.8, 0.5);
+  scene.add(sun, new THREE.HemisphereLight("#eef4f7", "#8c8272", 1.7));
+
+  type Entry = { shape: Shape3; geometry: THREE.BufferGeometry; least: number };
+  const shapes = new Set<Entry>();
   const tanY = Math.tan(THREE.MathUtils.degToRad(VIEW_ANGLE / 2));
   let height = 1;
-  let width = 0; // of a road, in metres, as last drawn
+  let pixels = 0; // the width in metres that looks ROAD_PX wide, as last drawn
   let waiting = 0;
 
-  const fitWidth = ({ shape, geometry }: { shape: Shape3; geometry: THREE.BufferGeometry }) => {
-    (geometry.getAttribute("position") as THREE.BufferAttribute).copyArray(cornersAt(shape, width)).needsUpdate = true;
+  const fitWidth = ({ shape, geometry, least }: Entry) => {
+    (geometry.getAttribute("position") as THREE.BufferAttribute).copyArray(cornersAt(shape, Math.max(least, pixels))).needsUpdate = true;
   };
-  const roadWidth = () => Math.max(LEAST_WIDTH_M, (ROAD_PX * 2 * camera.position.distanceTo(controls.target) * tanY) / height);
 
   // Draws only when something changed, to spare the battery.
   const draw = () => {
@@ -265,9 +318,9 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
       camera.near = away / 100;
       camera.far = away * 20;
       camera.updateProjectionMatrix();
-      const wanted = roadWidth();
-      if (Math.abs(wanted - width) > width * 0.03) {
-        width = wanted;
+      const wanted = (ROAD_PX * 2 * away * tanY) / height;
+      if (Math.abs(wanted - pixels) > pixels * 0.03) {
+        pixels = wanted;
         shapes.forEach(fitWidth);
       }
       onTurn(controls.getAzimuthalAngle());
@@ -316,6 +369,11 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
       controls.update();
       draw();
     },
+    setDepth: (metres) => {
+      // The point looked at moves along the line of sight, so the picture stays the same.
+      const depth = THREE.MathUtils.clamp(metres, controls.minDistance, controls.maxDistance);
+      controls.target.copy(camera.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), depth);
+    },
     turnNorth: () => {
       const line = camera.position.clone().sub(controls.target);
       line.set(0, line.y, Math.hypot(line.x, line.z));
@@ -332,15 +390,15 @@ function makeStage(box: HTMLDivElement, linesNow: () => Spot3[][], onTurn: (radi
       controls.update();
       draw();
     },
-    add: (shape) => {
+    add: (shape, least = LEAST_WIDTH_M) => {
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(cornersAt(shape, width), 3));
+      geometry.setAttribute("position", new THREE.BufferAttribute(cornersAt(shape, Math.max(least, pixels)), 3));
       geometry.setAttribute("color", new THREE.Float32BufferAttribute(shape.colour, 3));
       geometry.setIndex(shape.index);
       const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false; // its size changes with the zoom
-      const entry = { shape, geometry };
+      const entry = { shape, geometry, least };
       shapes.add(entry);
       world.add(mesh);
       return () => {
@@ -375,27 +433,105 @@ function addLines(world: THREE.Group, corners: number[], colour: string): () => 
   };
 }
 
-/** The road drawn closest to a spot on the screen, or null when none is near. */
-function roadAt(stage: Stage, mine: MineMap, place: (point: Point) => Spot3, x: number, y: number): string | null {
+/** Every road for trucks at its true width. Returns how to remove them. */
+function addRealRoads(world: THREE.Group, mine: MineMap, lines: Map<string, Spot3[]>, shut: Set<string>): () => void {
+  const open = mine.roads.filter((road) => !road.blocked);
+  const roadLines = new Map(open.map((road) => [road.id, roadLine(lines.get(road.id)!)]));
+  const ends = new Map<string, { id: string; next: Spot3 }[]>(); // the roads at each junction, and their next point
+  for (const road of open) {
+    const line = roadLines.get(road.id)!;
+    for (const [junction, next] of [[road.from, line[1]], [road.to, line.at(-2)]] as const)
+      if (next) ends.set(junction, [...(ends.get(junction) ?? []), { id: road.id, next }]);
+  }
+  /** Where the road goes on, when exactly one other road meets it there. */
+  const onward = (junction: string, id: string) => {
+    const there = ends.get(junction) ?? [];
+    return there.length === 2 ? there.find((end) => end.id !== id)?.next : undefined;
+  };
+  const real = open.map((road) => {
+    const line = roadLines.get(road.id)!;
+    return { road, id: road.id, line, width: widthOf(road), steps: joinedSteps(line, onward(road.from, road.id), onward(road.to, road.id)) };
+  });
+  const onRoad = surfaceFinder(real);
+  const [oneLane, twoLanes, patches, earth] = [emptyMesh(), emptyMesh(), emptyMesh(), emptyMesh()];
+  const widest = new Map<string, { at: Spot3; width: number }>(); // at each junction
+  for (const shape of real) {
+    const { road, line, width } = shape;
+    addSurface(road.one_way ? oneLane : twoLanes, shape, rgb(shut.has(road.id) ? "#d4705f" : "#d6cebd"));
+    addSides(earth, shape, BERM, rgb("#977d57"), onRoad);
+    for (const [junction, at] of [[road.from, line[0]!], [road.to, line.at(-1)!]] as const)
+      if ((widest.get(junction)?.width ?? 0) < width) widest.set(junction, { at, width });
+  }
+  for (const { at, width } of widest.values()) addPatch(patches, at, width, rgb("#d6cebd"), 0.06);
+
+  // Wheel paths for a truck in the middle of each lane, at the widths the rule gives.
+  const wheel = (TRUCK_WIDTH_M * 0.33) / ruleWidth(false); // assumed: how far the wheels are from the truck's middle
+  const removals = [
+    addMesh(world, oneLane, gravelPicture([0.5 - wheel * 1.75, 0.5 + wheel * 1.75], 0.08)),
+    addMesh(world, twoLanes, gravelPicture([0.25 - wheel, 0.25 + wheel, 0.75 - wheel, 0.75 + wheel], 0.045)),
+    addMesh(world, patches, gravelPicture([], 1)),
+    addMesh(world, earth, null),
+  ];
+  return () => removals.forEach((remove) => remove());
+}
+
+function gravelPicture(tracks: number[], trackWidth: number): THREE.Texture {
+  const size = 128;
+  const grey = gravel(tracks, trackWidth, size, size);
+  const pixels = new Uint8Array(size * size * 4).fill(255);
+  grey.forEach((level, i) => pixels.fill(level, i * 4, i * 4 + 3));
+  const picture = new THREE.DataTexture(pixels, size, size);
+  picture.colorSpace = THREE.SRGBColorSpace;
+  picture.wrapT = THREE.RepeatWrapping;
+  picture.magFilter = THREE.LinearFilter;
+  picture.minFilter = THREE.LinearMipmapLinearFilter;
+  picture.generateMipmaps = true;
+  picture.anisotropy = 8;
+  picture.needsUpdate = true;
+  return picture;
+}
+
+function addMesh(world: THREE.Group, mesh: Mesh3, picture: THREE.Texture | null): () => void {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(mesh.at, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(mesh.colour, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(mesh.uv, 2));
+  geometry.setIndex(mesh.index);
+  geometry.computeVertexNormals();
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, map: picture, side: THREE.DoubleSide });
+  const solid = new THREE.Mesh(geometry, material);
+  world.add(solid);
+  return () => {
+    world.remove(solid);
+    geometry.dispose();
+    material.dispose();
+    picture?.dispose();
+  };
+}
+
+/** The road drawn closest to a spot on the screen, and how far in front of the viewer it is. Null when none is near. */
+function roadAt(stage: Stage, mine: MineMap, place: (point: Point) => Spot3, x: number, y: number, reach = CLICK_PX): { id: string; depth: number } | null {
   const { camera, canvas, world } = stage;
   const at = new THREE.Vector3();
-  let best: { id: string; gap: number } | null = null;
+  const forward = camera.getWorldDirection(new THREE.Vector3());
+  let best: { id: string; gap: number; depth: number } | null = null;
   for (const road of mine.roads) {
-    let last: [number, number] | null = null;
+    let last: [number, number, number] | null = null;
     for (const point of road.points) {
       at.set(...place(point));
       at.y *= world.scale.y;
+      const depth = forward.dot(at) - forward.dot(camera.position);
       at.project(camera);
-      const now: [number, number] | null = Math.abs(at.z) > 1 ? null : [((at.x + 1) / 2) * canvas.clientWidth, ((1 - at.y) / 2) * canvas.clientHeight];
+      const now: [number, number, number] | null = Math.abs(at.z) > 1 ? null : [((at.x + 1) / 2) * canvas.clientWidth, ((1 - at.y) / 2) * canvas.clientHeight, depth];
       if (last && now) {
         const [dx, dy] = [now[0] - last[0], now[1] - last[1]];
         const square = dx * dx + dy * dy;
         const t = square ? Math.max(0, Math.min(1, ((x - last[0]) * dx + (y - last[1]) * dy) / square)) : 0;
         const gap = Math.hypot(last[0] + dx * t - x, last[1] + dy * t - y);
-        if (gap <= CLICK_PX && (!best || gap < best.gap)) best = { id: road.id, gap };
+        if (gap <= reach && (!best || gap < best.gap)) best = { id: road.id, gap, depth: last[2] + (now[2] - last[2]) * t };
       }
       last = now;
     }
   }
-  return best?.id ?? null;
+  return best;
 }

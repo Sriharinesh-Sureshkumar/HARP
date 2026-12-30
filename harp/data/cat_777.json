@@ -94,6 +94,13 @@
     "note": "Assumed, not from Caterpillar. Change them to suit the machine and the mine.",
     "max_grade_percent": 12
   },
+  "size": {
+    "page": 9,
+    "note": "Operating Width with the X Body. The tyre diameter is typical for size 27.00R49 (BKT lists 2.65 to 2.72 m).",
+    "operating_width_m": 6.687,
+    "tire_diameter_m": 2.7,
+    "tire_source": "https://www.bkt-tires.com/ww/us/earthmax-sr-45-plus~cd~27.00R49~4369~is.pdf"
+  },
   "turning": {
     "note": "Turning Diameter - Front, 25.3 m, on the 777 specification sheet.",
     "radius_m": 12.65

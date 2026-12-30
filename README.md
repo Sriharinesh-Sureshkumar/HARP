@@ -40,7 +40,9 @@ HARP reads maps from a spreadsheet (CSV) or its own JSON format, and explains wh
 is wrong with a map it cannot use. On the website, choose "Open your own map" and pick
 your roads and places files together, or draw a map there with "Draw a new map". Roads can have
 curves of any radius, and exact lengths, directions and slopes. Choose "3D" above the map to see
-any map's roads at their real heights. You can
+any map's roads at their real heights, and "Realistic" there to see gravel roads with safety berms at
+their true width. A road without a width gets the least a Cat 777 needs from a published rule, so
+Bingham Canyon's widths are assumed. You can
 also edit any map, including Bingham Canyon, and save it as a file. In the terminal, add `--map roads.csv places.csv` (or `--map my_mine.json`)
 after the start and end of `harp route`. See [examples/README.md](examples/README.md).
 

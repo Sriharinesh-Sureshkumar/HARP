@@ -4,7 +4,7 @@ import type { MineMap } from "./api";
 import { shapeOf } from "./curve";
 import {
   addPlace, addRoad, afterClick, aim, beginEditing, crossings, designOf, dragCorner, emptyMap, moveJunction, newRoadName, removePlace, removeRoad,
-  reverseRoad, setCorners, setHeight, slopeInto, snap, withPoint, type Draft, type SketchPoint,
+  reverseRoad, setCorners, setHeight, setWidth, slopeInto, snap, withPoint, type Draft, type SketchPoint,
 } from "./edit";
 
 const free = (x: number, y: number, radius = 0): SketchPoint => ({ x, y, height: null, on: null, radius, slope: null });
@@ -172,6 +172,17 @@ describe("drawing to exact numbers", () => {
     expect(next).toMatchObject({ lengthText: "", slopeText: "8", radiusText: "30" });
     expect(withPoint(next, free(60, 90)).map((p) => [p.radius, p.slope])).toEqual([[0, null], [30, 8], [0, 8]]);
   });
+});
+
+it("keeps a road's width when it is cut, reshaped or turned round", () => {
+  let draft = setWidth(main(), "main", 30);
+  draft = draw(draft, "side", [joins(draft.map, 50, 0, 5), free(50, 80)]);
+  const parts = draft.map.roads.filter((r) => r.id.startsWith("main"));
+  expect(parts.map((r) => r.width)).toEqual([30, 30]);
+  expect(road(draft, "side").width).toBeNull();
+  const { id } = parts[0]!;
+  expect(road(reverseRoad(setCorners(draft, id, designOf(parts[0]!)), id), id).width).toBe(30);
+  expect(road(setWidth(draft, id, null), id).width).toBeNull();
 });
 
 describe("reshaping a finished road", () => {

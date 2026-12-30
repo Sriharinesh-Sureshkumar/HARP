@@ -3,7 +3,7 @@
 import type L from "leaflet";
 
 import { diggingAt, stateAt, type FleetShow } from "./playback";
-import { dozerAt, GRADER_KMH, patrolAt, WATER_KMH } from "./sites";
+import { dozerAt, draglineAt, GRADER_KMH, patrolAt, WATER_KMH } from "./sites";
 
 const DOT_PX = 6.5; // radius
 const TRUCK_M = 5.4; // half a truck's length: zoomed in, a dot is as big as its truck
@@ -66,6 +66,31 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
         pen.fillRect(at.x - r, at.y - r, 2 * r, 2 * r);
         pen.strokeRect(at.x - r, at.y - r, 2 * r, 2 * r);
       };
+      const line = (points: [number, number][], colour: string, thick: number) => {
+        pen.beginPath();
+        for (const [x, y] of points) {
+          const at = map.latLngToContainerPoint([y, x]);
+          pen.lineTo(at.x, at.y);
+        }
+        pen.lineWidth = thick;
+        pen.strokeStyle = colour;
+        pen.stroke();
+      };
+      for (const site of sites.plants) {
+        // The belt, or the road, to the tunnel's mouth.
+        const path: [number, number][] = [[site.x, site.y], [site.x + site.east * site.belt, site.y + site.north * site.belt]];
+        if (site.tunnel) path.push([site.tunnel.x + site.tunnel.east * site.tunnel.far, site.tunnel.y + site.tunnel.north * site.tunnel.far]);
+        line(path, "#1f2b33", 4);
+        line(path, "#ffffff", 1.5);
+        square(...path.at(-1)!, 5);
+        square(site.x + site.east * 20, site.y + site.north * 20, 5);
+      }
+      for (const site of sites.draglines) {
+        const angle = Math.atan2(site.north, site.east) - (Math.PI / 2) * draglineAt(clock.time).swing;
+        const arm: [number, number][] = [[site.x, site.y], [site.x + 40 * Math.cos(angle), site.y + 40 * Math.sin(angle)]];
+        line(arm, "#1f2b33", 3);
+        square(site.x, site.y, 6);
+      }
       for (const site of sites.shovels) {
         const stop = playback.stops.get(site.place);
         const swing = stop ? diggingAt(stop, clock.time, playback.timing).swing : 0;

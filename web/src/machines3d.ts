@@ -4,9 +4,10 @@ import * as THREE from "three";
 
 import { liftTowardsEye } from "./lift";
 import { BOOM_FOOT, BOOM_M, dozerModel, drillModel, graderModel, heap, MAST_M, ROD_AT, rockPile, shovelModel, spray, STICK_M, waterTank } from "./machinemodel";
-import { diggingAt, type Playback } from "./playback";
+import { countUpTo, diggingAt, type Playback } from "./playback";
+import { addPlants } from "./plants3d";
 import type { Centre } from "./roads3d";
-import { dozerAt, drillAt, GRADER_KMH, HOLES, patrolAt, WATER_KMH, type Pad, type Sites } from "./sites";
+import { dozerAt, drillAt, GRADER_KMH, HOLES, patrolAt, TIP_LINE_M, WATER_KMH, wasteAt, type Pad, type Sites } from "./sites";
 import { chassis } from "./truckmodel";
 
 /** Boom and stick angles, in radians up from level, that put the stick's end at a spot ahead and above the boom's foot. */
@@ -134,22 +135,31 @@ export function addMachines(scene: THREE.Object3D, sites: Sites, playback: Playb
   const tractor = keep(dozerModel());
   const dozers = sites.dozers.map((site) => {
     const field = stand(site.x, site.y, site.height, facing(site.east, site.north));
-    for (const [x, z, big] of [[-15, -12, 1], [-13, -3, 0.8], [14, -9, 1.1], [15, 2, 0.7], [0, 17, 1.2], [-7, 18, 1], [8, 18, 0.9]] as const) {
+    // Loads tipped here in the simulation make new heaps, and the pile behind them grows.
+    const stop = playback.stops.get(site.place);
+    const heaps = [0, 7, -7, 13, -13, 18].map((x) => {
       const pile = mesh(general.heap, field);
-      pile.position.set(x, 0, z);
-      pile.scale.setScalar(big);
-    }
+      pile.position.set(x, 0, 1.5 - TIP_LINE_M);
+      return pile;
+    });
+    const waste = mesh(general.pile, field);
+    waste.position.set(0, 0, 19);
     const machine = new THREE.Group();
     field.add(machine);
     mesh(tractor.body, machine);
     const [blade, load] = [mesh(tractor.blade, machine), mesh(tractor.load, machine)];
     return (time: number) => {
       const now = dozerAt(time);
-      machine.position.set(now.across, 0, now.along - 4);
+      machine.position.set(now.across, 0, now.along + 2); // clear of the trucks that tip on the near side
       blade.position.y = now.pushing ? 0 : 0.8;
       load.visible = now.pushing;
+      const { heaps: fresh, pile } = wasteAt(stop ? countUpTo(stop.leave, time) : 0);
+      heaps.forEach((one, n) => { one.visible = n < fresh; });
+      waste.scale.setScalar(0.5 + 0.9 * pile);
     };
   });
+
+  const plants = addPlants({ mesh, stand, keep, facing }, sites, playback);
 
   // The water truck uses the first shovel's haul road and the grader the last one's.
   const lanes = [playback.trucks[0], playback.trucks.at(-1)].flatMap((truck, n) => {
@@ -169,7 +179,7 @@ export function addMachines(scene: THREE.Object3D, sites: Sites, playback: Playb
   return {
     update: (time: number, stretch: number) => {
       for (const { thing, height } of stands) thing.position.y = (height - centre.height) * stretch;
-      for (const move of [...shovels, ...drills, ...dozers]) move(time);
+      for (const move of [...shovels, ...drills, ...dozers, ...plants]) move(time);
       for (const { thing, truck, kmh } of lanes) {
         const s = patrolAt(truck.loaded, truck.empty, time, kmh)!;
         ahead.set(s.east, s.climb * stretch, -s.north).normalize();

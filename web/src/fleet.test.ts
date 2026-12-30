@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { MineMap, Place } from "./api";
-import { EMPTY, readFleet } from "./fleet";
+import { EMPTY, normalCrusher, readFleet } from "./fleet";
 
 const place = (id: string, kind: Place["kind"]): Place => ({ id, kind, junction: "j" });
 const mine: MineMap = {
@@ -11,12 +11,24 @@ const mine: MineMap = {
 
 it("starts every shovel with example trucks and the first dump", () =>
   expect(readFleet(EMPTY, mine)).toEqual({
-    hauls: [{ shovel: "a", dump: "crusher", trucks: 10 }, { shovel: "b", dump: "crusher", trucks: 10 }], dump_spots: {} }));
+    hauls: [{ shovel: "a", dump: "crusher", trucks: 10 }, { shovel: "b", dump: "crusher", trucks: 10 }], dump_spots: {}, crushers: {} }));
 
 it("leaves out a shovel without trucks, and dump spots nobody uses", () =>
   expect(readFleet({
     ...EMPTY, hours: "10", hauls: { a: { dump: "tip", trucks: "4" }, b: { dump: "crusher", trucks: "0" } }, spots: { tip: "2", crusher: "x" },
-  }, mine)).toEqual({ hauls: [{ shovel: "a", dump: "tip", trucks: 4 }], dump_spots: { tip: 2 }, hours: 10 }));
+  }, mine)).toEqual({ hauls: [{ shovel: "a", dump: "tip", trucks: 4 }], dump_spots: { tip: 2 }, crushers: {}, hours: 10 }));
+
+it("sends only the crusher limits that were typed, for crushers in use", () => {
+  const crushers = { crusher: { rate: "900", hopper: " " } };
+  expect(readFleet({ ...EMPTY, crushers }, mine)).toMatchObject({ crushers: { crusher: { rate_t_per_h: 900 } } });
+  const toTip = { a: { dump: "tip", trucks: "1" }, b: { dump: "tip", trucks: "1" } };
+  expect(readFleet({ ...EMPTY, crushers, hauls: toTip }, mine)).toMatchObject({ crushers: {} });
+});
+
+it("shows the map's own crusher limit before the normal one", () => {
+  expect(normalCrusher(mine, "crusher")).toEqual({ rate: 2354, hopper: 145 });
+  expect(normalCrusher({ ...mine, places: [{ ...place("crusher", "crusher"), crusher_t_per_h: 4536 }] }, "crusher").rate).toBe(4536);
+});
 
 it("falls back to another dump when the chosen one was deleted", () =>
   expect(readFleet({ ...EMPTY, hauls: { a: { dump: "gone", trucks: "4" } } }, mine)).toMatchObject({ hauls: [{ dump: "crusher" }, {}] }));
@@ -25,6 +37,7 @@ it.each([
   [{ hauls: { a: { dump: "tip", trucks: "2.5" } } }, "Trucks at A must be"],
   [{ hauls: { a: { dump: "tip", trucks: "0" }, b: { dump: "tip", trucks: "0" } } }, "at least one shovel"],
   [{ spots: { crusher: "two" } }, "Dump spots at Crusher"],
+  [{ crushers: { crusher: { rate: "fast", hopper: "" } } }, "Crusher limit at Crusher"],
   [{ availability: "most" }, "Availability must be a number"],
 ])("explains %j", (change, message) => expect(readFleet({ ...EMPTY, ...change }, mine)).toContain(message));
 

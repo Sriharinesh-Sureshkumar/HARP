@@ -31,6 +31,7 @@ export interface Place {
   junction: string;
   certainty?: string;
   note?: string;
+  crusher_t_per_h?: number | null; // a crusher's own limit
 }
 
 export interface MineMap {
@@ -119,9 +120,18 @@ export interface TripSettings {
 export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   hauls: { shovel: string; dump: string; trucks: number }[];
   dump_spots: Record<string, number>;
+  crushers: Record<string, { rate_t_per_h?: number; hopper_t?: number }>;
   hours?: number;
   availability_percent?: number;
   utilisation_percent?: number;
+}
+
+export interface CrusherResult {
+  rate_t_per_h: number;
+  hopper_t: number;
+  crushed_t: number;
+  left_t: number; // in the hopper at the end
+  busy_percent: number;
 }
 
 /** The trucks of one shovel, after a shift worked out by harp/fleet.py. */
@@ -155,6 +165,7 @@ export interface FleetResult {
   trips: number;
   fuel_litres: RouteResult["fuel_litres"];
   dump_busy_percent: Record<string, number>;
+  crushers: Record<string, CrusherResult>;
   notes: string[];
   hauls: HaulResult[];
   routes: { loaded: DrivenRoute; empty: DrivenRoute }[]; // for each haul

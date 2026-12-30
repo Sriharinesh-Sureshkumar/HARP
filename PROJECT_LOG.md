@@ -1445,3 +1445,71 @@ to divide better into the truck. It also takes one more pass.
 
 **Commands and results:** `python -m pytest -q`: 368 passed, 1 expected failure (road 2). `npm test`:
 150 passed. `npm run build`: succeeded.
+
+## 2026-12-31: Task 25, the crusher: a limit, a plant and a tunnel
+
+**Options and choices** (made by the owner)
+- **Crusher:** only for show, or a limit that can be changed. Chosen: a limit, with trucks waiting when
+  the hopper is full.
+- **Leaving the mine** (chosen in task 24): a conveyor into a tunnel on Bingham Canyon, road trucks as a
+  choice on other maps, and a dragline only on other maps.
+
+**The rule**
+- The crusher empties its hopper at a steady rate. A truck starts to back in only when its whole load
+  will fit by the time it tips. The load lands in one go, so the hopper is never shown emptier than it is.
+- A hopper smaller than one truckload is refused, because no truck could ever tip.
+- Tonnes moved = tonnes crushed + tonnes left in the hopper.
+
+**Values**
+| | Value | Where it is from |
+|---|---|---|
+| Limit, Bingham Canyon | 4,536 t/h | 120,000 short tons a day without a stop, from a 1992 description (utahrails.net). The crusher has been moved since |
+| Limit, other maps | 2,354 t/h | Low end of Metso's range for its 42-65 crusher at a 152 mm setting, 2,354 to 3,362 t/h. Using the low end is our choice |
+| Hopper | 145 t | 1.5 loads of a full 777. One published design uses 1.5 loads. Using it here is our choice |
+
+A map can now carry its own limit, as `crusher_t_per_h` on a crusher.
+
+**Correction:** the owner was first told that Bingham's crusher handles about 150,000 tons a day. That
+source could not be opened again, so the lower figure above, which was read directly, is used.
+
+**What the limit does** (Bingham, 10 trucks at each of 3 shovels, 8 h, best case)
+| Limit | Moved | Crusher working |
+|---|---|---|
+| 1,500 t/h | 11,523 t | 95% |
+| 2,354 t/h | 17,869 t | 95% |
+| 3,362 t/h | 25,134 t | 93% |
+| 4,536 t/h (Bingham's) | 25,134 t | 69% |
+
+So Bingham's own limit does not slow these 30 trucks, but the smaller crusher would cost 29% of the tonnes.
+
+**What is drawn**
+- Trucks back up to the hopper and tip. The rock goes up a feeder, through a cut-open crusher and onto a
+  belt. The hopper level is shown beside the crusher's name. The plant runs only while the hopper has rock.
+- On Bingham the belt goes straight into a tunnel. On other maps it makes a stockpile first, then a belt
+  or road trucks go through the tunnel.
+- Trucks sent to a waste dump tip on its pad, new heaps appear, and the pile grows for the first 60 loads.
+- Layout, sizes, belt speed, road trucks and dragline are our own drawing. The tunnel is not in its real place.
+
+**Checks**
+- By hand: three trucks and a hopper for one load tip at 400, 700 and 1,000 s, with 2 1/3 loads crushed.
+- Against a second, slower simulator that ticks every second: 60 random mines with hoppers, all equal.
+- In the browser: Bingham Canyon, the small example map with road trucks and dragline, and a phone-sized screen.
+
+**Problems and fixes**
+- The normal limit was first used for Bingham too, and cut its shift by 29%. Its map now has its own limit.
+- The dozer drove into trucks that were tipping. It now stays on the far side of the pad.
+
+**Known limits**
+- The crusher never breaks down and always runs at the same speed.
+- Trucks can tip one at a time unless changed. The 1992 description says that Bingham's crusher takes two.
+- With no room beside the crusher, no plant is drawn. The limit still works.
+- Smoothness is not measured, because the test browser was hidden.
+
+**Files:** added `harp/data/crusher.json`, and in `web/src`: `plantmodel.ts`, `plants3d.ts`. Changed
+`harp/fleet.py`, `harp/network.py`, `harp/loader.py`, `harp/cli.py`, `harp/data/bingham.json`, `api/main.py`,
+`tools/build_bingham.py`, `tests/test_fleet.py`, `tests/test_api.py`, `tests/test_cli.py`, `README.md`, and in
+`web/src`: `App.tsx`, `FleetPanel.tsx`, `Player.tsx`, `api.ts`, `fleet.ts` and its test, `machines3d.ts`,
+`playback.ts`, `sites.ts` and its test, `styles.css`, `trucks2d.ts`.
+
+**Commands and results:** `python -m pytest -q`: 441 passed, 1 expected failure (road 2). `npm test`:
+160 passed. `npm run build`: succeeded.

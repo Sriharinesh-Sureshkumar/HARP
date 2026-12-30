@@ -1,15 +1,19 @@
 import { useEffect, useState } from "react";
 
 import { getFleet, Problem, type FleetResult, type HaulResult, type MineMap, type TripSettings } from "./api";
-import { dumps, haulOf, readFleet, shovels, TRUCKS, type FleetText } from "./fleet";
+import { dumps, haulOf, normalCrusher, readFleet, shovels, TRUCKS, type FleetText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
+import type { Leaves } from "./sites";
 
 const DELAY_MS = 300; // waits for quick changes to finish before asking
 const tonnes = (value: number) => `${Math.round(value).toLocaleString("en")} t`;
 
 /** Which trucks work where, and for how long. */
-export function FleetForm({ mine, text, onText }: { mine: MineMap; text: FleetText; onText: (text: FleetText) => void }) {
+export function FleetForm({ mine, text, onText, leaves, onLeaves }: {
+  mine: MineMap; text: FleetText; onText: (text: FleetText) => void;
+  leaves: Leaves; onLeaves: ((leaves: Leaves) => void) | null; // null on Bingham Canyon, which has a belt
+}) {
   const used = new Set(shovels(mine).map((shovel) => haulOf(text, mine, shovel).dump));
   const box = (label: string, value: string, normal: string, onChange: (value: string) => void) => (
     <label key={label}>
@@ -55,6 +59,36 @@ export function FleetForm({ mine, text, onText }: { mine: MineMap; text: FleetTe
               (spots) => onText({ ...text, spots: { ...text.spots, [dump]: spots } })))}
         </div>
       </Section>
+      {mine.places.filter((place) => place.kind === "crusher" && used.has(place.id)).map(({ id, crusher_t_per_h: own }) => {
+        const typed = text.crushers[id] ?? { rate: "", hopper: "" };
+        const normal = normalCrusher(mine, id);
+        const set = (change: Partial<typeof typed>) => onText({ ...text, crushers: { ...text.crushers, [id]: { ...typed, ...change } } });
+        return (
+          <Section key={id} title={`${placeName(id)} limit`}
+            assumed={[!typed.rate.trim() && !own && "how fast it crushes", !typed.hopper.trim() && "the hopper size"]}
+            info={<>
+              <p>Trucks tip into the hopper and the crusher empties it at a steady rate. A truck waits until its whole load fits.</p>
+              {own
+                ? <p>This map gives {own.toLocaleString("en")} t/h. For Bingham Canyon it is 120,000 short tons a day, from a 1992 description.</p>
+                : <p>{normal.rate.toLocaleString("en")} t/h is the low end of the maker's range for a Metso 42-65 crusher.</p>}
+              <p>{normal.hopper} t is 1.5 loads of a full Cat 777.</p>
+            </>}>
+            <div className="pair shift">
+              {box("Crushes (t/h)", typed.rate, String(normal.rate), (rate) => set({ rate }))}
+              {box("Hopper holds (t)", typed.hopper, String(normal.hopper), (hopper) => set({ hopper }))}
+            </div>
+            {onLeaves && (
+              <label className="below-pair">
+                Crushed rock leaves the mine by
+                <select value={leaves} onChange={(event) => onLeaves(event.target.value as Leaves)}>
+                  <option value="belt">Conveyor</option>
+                  <option value="road">Road trucks</option>
+                </select>
+              </label>
+            )}
+          </Section>
+        );
+      })}
     </div>
   );
 }
@@ -130,6 +164,17 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
             </p>
           </div>
           {[...result.notes, ...result.loading.warnings].map((note) => <p key={note} className="warnings">{readable(note)}</p>)}
+          {Object.entries(result.crushers).map(([id, crusher]) => (
+            <div key={id} className="load-facts">
+              <h2>{placeName(id)}</h2>
+              <dl>
+                <div><dt>Crushed</dt><dd>{tonnes(crusher.crushed_t)}</dd></div>
+                <div><dt>Left in the hopper</dt><dd>{tonnes(crusher.left_t)}</dd></div>
+                <div><dt>Crushing</dt><dd>{Math.round(crusher.busy_percent)}% of the time</dd></div>
+                <div><dt>Limit</dt><dd>{crusher.rate_t_per_h.toLocaleString("en")} t/h</dd></div>
+              </dl>
+            </div>
+          ))}
           {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} />)}
         </>
       )}
@@ -145,7 +190,7 @@ function HaulFacts({ haul, busy }: { haul: HaulResult; busy: number }) {
     ["Match factor", haul.match_factor.toFixed(2)],
     ["Trucks for a match factor of 1", haul.balanced_trucks.toFixed(1)],
     ["Shovel busy", `${Math.round(haul.shovel_busy_percent)}%`],
-    [`${placeName(haul.dump)} busy`, `${Math.round(busy)}%`],
+    [`Trucks tipping at the ${placeName(haul.dump).toLowerCase()}`, `${Math.round(busy)}%`],
     ["Average wait at the shovel", duration(haul.shovel_wait_seconds)],
     ["Average wait at the dump", duration(haul.dump_wait_seconds)],
     ["Round trip without waiting", duration(haul.round_trip_seconds)],

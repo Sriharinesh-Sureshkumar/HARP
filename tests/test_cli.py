@@ -55,6 +55,8 @@ def test_a_lighter_load_is_faster(capsys):
 def test_fleet(capsys):
     code, out, _ = run(capsys, "fleet", "--haul", "shovel 1", "crusher", 4, "--availability", 75, "--dump-spots", "crusher", 2, *SMALL)
     assert code == 0 and "3 of 4 trucks working" in out and "Match factor" in out and "best case" not in out
+    code, out, _ = run(capsys, "fleet", "--haul", "shovel 1", "crusher", 4, "--crusher", "crusher", 200, 100, *SMALL)
+    assert code == 0 and "Limit 200 t/h, with a hopper of 100 t" in out and "limit of 200 t/h may be holding" in out
     code, _, err = run(capsys, "fleet", "--haul", "shovel 1", "crusher", "some", *SMALL)
     assert code == 1 and "whole number, not 'some'" in err
 

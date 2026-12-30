@@ -53,6 +53,8 @@ the Cat 785. Sources are in `harp/data/loading.json`.
 ### Simulate a shift
 
 `harp fleet` gives each shovel its own trucks and simulates a shift with queues at the shovels and dumps.
+A crusher has a limit in tonnes an hour and a hopper. When the hopper is full, trucks wait. Change it with
+`--crusher crusher 2354 145` (tonnes an hour, then the tonnes the hopper holds).
 
 ```powershell
 .venv\Scripts\harp fleet --haul shovel_east crusher 12 --haul shovel_south_low crusher 18 --availability 85
@@ -68,6 +70,10 @@ browser. The space between queued trucks is only for drawing.
 
 In 3D a shovel fills each truck, one bucket for each pass of the simulation. Drills, dozers, a grader and
 a water truck also work around the mine. They are only for show, change no result, and can be switched off.
+
+At the crusher, trucks tip into the hopper and a belt carries crushed rock into a tunnel. The plant runs only
+while the simulated hopper holds rock, but its layout is only a drawing. On your own maps, road trucks can
+take the rock instead, and a dragline can be shown.
 
 It is simplified: trucks do not hold each other up on the road, every load takes the same time, and
 nothing breaks down in the middle of a shift.

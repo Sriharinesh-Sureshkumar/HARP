@@ -6,11 +6,17 @@ other end of its haul, and arrives there. Trucks are served in the order they ar
 
 Simplified: trucks do not hold each other up on the road, every load takes the same time, and
 the next truck moves into a spot only when the last one has left it.
+
+A crusher has a hopper that empties at a steady rate. A truck starts to back in only when its whole
+load will fit by the time it tips. The rock lands in one go as it starts to tip, so the hopper is
+never shown emptier than it is.
 """
 
+import json
 import math
 from dataclasses import dataclass, field, replace
 from heapq import heappop, heappush
+from importlib.resources import files
 
 from harp.compare import PlanError, find_place, quickest
 from harp.fuel import Fuel, fuel_used
@@ -21,6 +27,8 @@ MOST_HAULS = 20
 MOST_HOURS = 24
 MOST_SPOTS = 20
 MOST_LOADS = 10_000
+MOST_RATE = 50_000  # tonnes an hour
+MOST_HOPPER = 10_000  # tonnes
 BUSY = 90  # percent. Chosen by us: above this, say that a dump may be holding the trucks up
 ROWS = 8  # about how many truck numbers to compare
 
@@ -49,6 +57,25 @@ class Visit:
     leave: float
 
 
+CRUSHER = json.loads(files("harp").joinpath("data", "crusher.json").read_text(encoding="utf-8"))
+
+
+@dataclass(frozen=True)
+class Crusher:
+    """How fast a crusher works and how much its hopper holds."""
+    rate_t_per_h: float = CRUSHER["rate"]["t_per_h"]
+    hopper_t: float = CRUSHER["hopper"]["tonnes"]
+
+    def __post_init__(self):
+        for name, value, most in (("crusher limit (t/h)", self.rate_t_per_h, MOST_RATE),
+                                  ("hopper size (t)", self.hopper_t, MOST_HOPPER)):
+            if not 1 <= value <= most:
+                raise PlanError(f"The {name} must be from 1 to {most:,}.")
+
+    def seconds_for(self, tonnes):
+        return tonnes / self.rate_t_per_h * 3600
+
+
 @dataclass(frozen=True)
 class Shift:
     """Everything that is asked for."""
@@ -56,6 +83,7 @@ class Shift:
     availability_percent: float = 100.0  # share of the trucks that are not broken down
     utilisation_percent: float = 100.0  # share of the shift that is worked
     spots: dict = field(default_factory=dict)  # trucks that can dump at once, where it is not 1
+    crushers: dict = field(default_factory=dict)  # place -> Crusher. Other dumps take any amount
 
     def __post_init__(self):
         for name, value, most in (("Shift length (hours)", self.hours, MOST_HOURS),
@@ -93,10 +121,19 @@ class HaulResult:
 
 
 @dataclass(frozen=True)
+class CrusherResult:
+    limits: Crusher
+    crushed_t: float
+    left_t: float  # tipped, but still in the hopper at the end
+    busy_percent: float
+
+
+@dataclass(frozen=True)
 class FleetResult:
     hauls: tuple
     dump_busy_percent: dict
     visits: tuple
+    crushers: dict  # place -> CrusherResult
 
     @property
     def tonnes(self):
@@ -124,6 +161,10 @@ class FleetResult:
         for dump, busy in self.dump_busy_percent.items():
             if busy > BUSY:
                 notes.append(f"'{dump}' is busy {busy:.0f}% of the time, so it may be holding the trucks up.")
+        for place, c in self.crushers.items():
+            if c.busy_percent > BUSY:
+                notes.append(f"'{place}' crushes {c.busy_percent:.0f}% of the time, so its limit of "
+                             f"{c.limits.rate_t_per_h:,.0f} t/h may be holding the trucks up.")
         return notes
 
 
@@ -157,9 +198,33 @@ def plan_hauls(loaded, empty, wanted, shift):
     return hauls
 
 
-def simulate(hauls, load, seconds, spots=None):
+def with_crushers(shift, network, hauls, asked=None):
+    """The same shift, with a limit for every crusher in use.
+
+    asked: {place: (tonnes an hour or None, hopper tonnes or None)}. What is left out comes from
+    the map, and then from harp/data/crusher.json.
+    """
+    asked = asked or {}
+    used = {h.dump for h in hauls if find_place(network, h.dump).kind == "crusher"}
+    for place in asked:
+        if place not in used:
+            raise PlanError(f"No trucks dump at a crusher called '{place}', so its limit cannot be set.")
+    def limits(place):
+        rate, hopper = asked.get(place, (None, None))
+        if rate is None:
+            rate = network.places[place].crusher_t_per_h
+        return Crusher(Crusher.rate_t_per_h if rate is None else rate, Crusher.hopper_t if hopper is None else hopper)
+    return replace(shift, crushers={place: limits(place) for place in sorted(used)})
+
+
+def simulate(hauls, load, seconds, spots=None, crushers=None):
     """Every visit, in the order the trucks arrive. All trucks start empty at their shovel."""
-    spots = spots or {}
+    spots, crushers = spots or {}, crushers or {}
+    for place, crusher in crushers.items():
+        if crusher.hopper_t < load.payload_t:
+            raise PlanError(f"The hopper at '{place}' holds {crusher.hopper_t:g} t, less than one truckload of "
+                            f"{load.payload_t:.1f} t. No truck could tip.")
+    empty_at = dict.fromkeys(crushers, 0.0)  # when each hopper runs empty, if nothing more is tipped
     at_shovel = load.to_load_seconds + load.load_seconds
     at_dump = load.to_dump_seconds + load.dump_seconds
     if len(hauls) * seconds / at_shovel > MOST_LOADS:
@@ -176,6 +241,11 @@ def simulate(hauls, load, seconds, spots=None):
         place, service, drive = ((haul.shovel, at_shovel, haul.loaded_seconds) if loading
                                  else (haul.dump, at_dump, haul.empty_seconds))
         start = max(arrive, heappop(free[place]))  # the spot that is free first
+        if not loading and place in crushers:
+            crusher = crushers[place]
+            room_at = empty_at[place] - crusher.seconds_for(crusher.hopper_t - load.payload_t)
+            start = max(start, room_at - load.to_dump_seconds)
+            empty_at[place] = max(empty_at[place], start + load.to_dump_seconds) + crusher.seconds_for(load.payload_t)
         leave = start + service
         heappush(free[place], leave)
         visits.append(Visit(truck, owner[truck], loading, arrive, start, leave))
@@ -183,10 +253,21 @@ def simulate(hauls, load, seconds, spots=None):
     return visits
 
 
+def crushed(crusher, tipped, load, end):
+    """What a crusher did by the end. tipped: when each load landed in the hopper, in order."""
+    empty_at = busy = 0.0
+    for landed in tipped:
+        begin = max(empty_at, landed)
+        empty_at = begin + crusher.seconds_for(load.payload_t)
+        busy += min(empty_at, end) - min(begin, end)
+    done = busy * crusher.rate_t_per_h / 3600
+    return CrusherResult(crusher, done, max(0.0, len(tipped) * load.payload_t - done), 100 * busy / end)
+
+
 def run(truck, hauls, load, shift):
     """Simulate a shift and add everything up. Nothing after the end is counted."""
     end = shift.seconds
-    visits = simulate(hauls, load, end, shift.spots)
+    visits = simulate(hauls, load, end, shift.spots, shift.crushers)
     results = []
     dump_busy = {haul.dump: 0.0 for haul in hauls}
     for i, haul in enumerate(hauls):
@@ -215,7 +296,11 @@ def run(truck, hauls, load, shift):
             shovel_wait_seconds=wait[True] / arrivals[True], dump_wait_seconds=wait[False] / arrivals[False],
             waiting_percent=100 * (wait[True] + wait[False]) / (haul.trucks * end), fuel=fuel))
     percent = {dump: 100 * busy / end / shift.spots.get(dump, 1) for dump, busy in dump_busy.items()}
-    return FleetResult(tuple(results), percent, tuple(visits))
+    # Only loads that count as moved, so that moved = crushed + left in the hopper.
+    crushers = {place: crushed(crusher, [v.leave - load.dump_seconds for v in visits if not v.at_shovel
+                                         and hauls[v.haul].dump == place and v.leave <= end + 1e-6], load, end)
+                for place, crusher in shift.crushers.items()}
+    return FleetResult(tuple(results), percent, tuple(visits), crushers)
 
 
 def try_trucks(truck, hauls, load, shift, index):

@@ -49,6 +49,7 @@ class Place:
     junction: str
     note: str = ""
     certainty: str = ""  # such as "assumed", when the map says so
+    crusher_t_per_h: float | None = None  # a crusher's own limit, when the map gives one
 
 
 @dataclass

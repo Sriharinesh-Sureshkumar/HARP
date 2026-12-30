@@ -1,0 +1,19 @@
+{
+  "note": "The normal limit for a crusher when its map gives none. Both values can be changed for each crusher.",
+  "rate": {
+    "note": "The low end of the maker's range for its smallest mining gyratory crusher, the Superior MKIII 42-65, with a 152 mm opening at the bottom: 2,354 to 3,362 t/h. The maker assumes rock of 2.75 t/m3 and the widest crushing movement. We use the low end because real rock is rarely ideal.",
+    "source": {
+      "title": "Metso Outotec, Superior MKIII primary gyratory crushers, brochure 4435-02-22-EN-MNG, main characteristics",
+      "url": "https://metso.com/globalassets/product-pages/crushers/stationary-crushers/primary-gyratory-crushers/brochure-superior-crusher-4435-02-22-en-mng.pdf"
+    },
+    "t_per_h": 2354
+  },
+  "hopper": {
+    "note": "1.5 loads of a 777 at its rated payload: 1.5 x 96.7 t. One published design uses a hopper of 360 t for trucks that carry 240 t, which is also 1.5 loads. Using the same share here is our own choice.",
+    "source": {
+      "title": "SME conference paper with a case study by Ausenco, crusher dump pocket assumption",
+      "url": "https://store.smenet.org/23c8kse/867"
+    },
+    "tonnes": 145
+  }
+}

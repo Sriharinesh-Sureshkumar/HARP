@@ -13,7 +13,7 @@ import sys
 
 from harp import checker
 from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
-from harp.fleet import Shift, plan_hauls, run, try_trucks
+from harp.fleet import Crusher, Shift, plan_hauls, run, try_trucks, with_crushers
 from harp.fuel import fuel_used
 from harp.loader import load_bingham, load_map
 from harp.loading import FILL, Loading, LoadingError, count
@@ -89,6 +89,9 @@ def build_parser():
                        help="share of the shift that is worked. Normally 100, the best case")
     fleet.add_argument("--dump-spots", nargs=2, action="append", default=[], metavar=("DUMP", "NUMBER"),
                        help="trucks that can dump there at once. Normally 1")
+    fleet.add_argument("--crusher", nargs=3, action="append", default=[], metavar=("PLACE", "T_PER_HOUR", "HOPPER_T"),
+                       help=f"a crusher's limit and the tonnes its hopper holds. "
+                            f"Normally the map's own limit or {Crusher.rate_t_per_h:g}, and {Crusher.hopper_t:g}")
 
     check = commands.add_parser("check", help="look for mistakes in a map")
     check.add_argument("files", nargs="+", metavar="FILE", help="map.json, or roads.csv places.csv")
@@ -177,15 +180,25 @@ def whole(text, what):
         raise PlanError(f"{what} must be a whole number, not '{text}'.") from None
 
 
+def number(text, what):
+    try:
+        return float(text)
+    except ValueError:
+        raise PlanError(f"{what} must be a number, not '{text}'.") from None
+
+
 def show_fleet(options):
     network = open_map(options.map)
     truck, filled = filled_truck(options)
     shift = Shift(options.hours, options.availability, options.utilisation,
-                  {dump: whole(number, "The dump spots") for dump, number in options.dump_spots})
+                  {dump: whole(spots, "The dump spots") for dump, spots in options.dump_spots})
+    limits = {place: (number(rate, "The crusher limit"), number(hopper, "The hopper size"))
+              for place, rate, hopper in options.crusher}
     loaded, empty = (prepare(network, truck, load, options.driving, options.speed_limit, options.max_grade,
                              options.close, options.save) for load in ("loaded", "empty"))
     wanted = [(shovel, dump, whole(trucks, "The trucks")) for shovel, dump, trucks in options.haul]
     hauls = plan_hauls(loaded, empty, wanted, shift)
+    shift = with_crushers(shift, network, hauls, limits)
     result = run(truck, hauls, filled, shift)
 
     print(f"{network.name}\n{truck.name}, {options.driving} driving")
@@ -208,7 +221,10 @@ def show_fleet(options):
     print(f"\nWhole fleet: {result.tonnes:,.0f} t in {result.trips} trips, {result.solid_m3:,.0f} m3 solid, "
           f"{result.fuel.middle:,.0f} L ({result.fuel.low:,.0f} to {result.fuel.high:,.0f})")
     for dump, busy in result.dump_busy_percent.items():
-        print(f"  {dump} is busy {busy:.0f}% of the time")
+        print(f"  {dump}: trucks are tipping {busy:.0f}% of the time")
+    for place, c in result.crushers.items():
+        print(f"  {place}: crushed {c.crushed_t:,.0f} t, working {c.busy_percent:.0f}% of the time, {c.left_t:,.0f} t left in "
+              f"the hopper\n    Limit {c.limits.rate_t_per_h:,g} t/h, with a hopper of {c.limits.hopper_t:,g} t")
     for note in result.notes:
         print(f"  Note: {note}")
     if shift.availability_percent == shift.utilisation_percent == 100:

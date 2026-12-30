@@ -37,7 +37,8 @@
       "kind": "crusher",
       "junction": "crusher",
       "certainty": "approximate",
-      "note": "Closest road point to the pit end of the ore conveyor mapped in OpenStreetMap."
+      "crusher_t_per_h": 4536,
+      "note": "Closest road point to the pit end of the ore conveyor mapped in OpenStreetMap. Its limit is 120,000 short tons a day, worked without a stop, from a 1992 description at https://utahrails.net/bingham/bingham-1992.php. The crusher has been moved since."
     },
     {
       "id": "shovel_east",

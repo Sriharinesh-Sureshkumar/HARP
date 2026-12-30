@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import harp
 from harp.checker import check
 from harp.compare import PlanError, compare, fill, find_place, prepare, quickest, usual_load
-from harp.fleet import MOST_HAULS, Shift, plan_hauls, run, try_trucks
+from harp.fleet import MOST_HAULS, Shift, plan_hauls, run, try_trucks, with_crushers
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
 from harp.network import MapError
@@ -92,6 +92,12 @@ class HaulRequest(Limits):
     trucks: int
 
 
+class CrusherRequest(Limits):
+    """Anything left out keeps its usual value: the map's own limit, or harp/data/crusher.json."""
+    rate_t_per_h: float | None = Field(None, allow_inf_nan=False)
+    hopper_t: float | None = Field(None, allow_inf_nan=False)
+
+
 class FleetRequest(DriveRequest):
     """A shift. The limits are in harp/fleet.py."""
     hauls: list[HaulRequest] = Field(min_length=1, max_length=MOST_HAULS)
@@ -99,6 +105,7 @@ class FleetRequest(DriveRequest):
     availability_percent: float = Field(100, allow_inf_nan=False, description="Share of the trucks not broken down.")
     utilisation_percent: float = Field(100, allow_inf_nan=False, description="Share of the shift that is worked.")
     dump_spots: dict[str, int] = Field(default_factory=dict, max_length=MOST_HAULS, description="Trucks that can dump at once. Normally 1.")
+    crushers: dict[str, CrusherRequest] = Field(default_factory=dict, max_length=MOST_HAULS, description="Limits of the crushers in use.")
 
 
 class CheckRequest(Limits):
@@ -243,6 +250,7 @@ def fleet(request: FleetRequest):
         trips = [bingham_trip(payload_for(load, filled), *drive_settings(request, load)) if request.map is None
                  else prepare(network, truck, *drive_settings(request, load)) for load in ("loaded", "empty")]
         hauls = plan_hauls(*trips, wanted, shift)
+        shift = with_crushers(shift, network, hauls, {place: (c.rate_t_per_h, c.hopper_t) for place, c in request.crushers.items()})
         routes = [{"loaded": drive_points(trips[0], h.shovel, h.dump), "empty": drive_points(trips[1], h.dump, h.shovel)}
                   for h in hauls]
     result = run(truck, hauls, filled, shift)
@@ -251,6 +259,9 @@ def fleet(request: FleetRequest):
         "tonnes": round(result.tonnes, 1), "solid_m3": round(result.solid_m3, 1), "trips": result.trips,
         "fuel_litres": describe_fuel(result.fuel),
         "dump_busy_percent": {dump: round(busy, 1) for dump, busy in result.dump_busy_percent.items()},
+        "crushers": {place: {"rate_t_per_h": c.limits.rate_t_per_h, "hopper_t": c.limits.hopper_t, "crushed_t": round(c.crushed_t, 1),
+                             "left_t": round(c.left_t, 1), "busy_percent": round(c.busy_percent, 1)}
+                     for place, c in result.crushers.items()},
         "notes": result.notes,
         "hauls": [{
             "shovel": h.haul.shovel, "dump": h.haul.dump, "trucks": trucks, "working": h.haul.trucks,

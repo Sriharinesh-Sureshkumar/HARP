@@ -13,7 +13,7 @@ import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
 import { buildPlayback, Clock, colourOf, lookOf, type FleetShow, type Look, type Looks } from "./playback";
-import { planSites } from "./sites";
+import { planSites, type Leaves } from "./sites";
 import { Player, TruckCard, TruckList } from "./Player";
 import type { GroundLook } from "./groundview";
 import { widthOf } from "./width";
@@ -97,6 +97,9 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [followed, setFollowed] = useState<string | null>(null); // a truck's id
   const [showNames, setShowNames] = useState(false);
   const [machines, setMachines] = useState(true);
+  const [dragline, setDragline] = useState(false);
+  const [leaves, setLeaves] = useState<Leaves>("belt");
+  const bingham = mine.ground === "bingham"; // also an edited copy of it
   const [selection, setSelection] = useState<Selection>(null);
   const [in3D, setIn3D] = useState(false);
   const [realRoads, setRealRoads] = useState(false);
@@ -235,7 +238,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
     lines: [loaded.points, empty.points], colour: colourOf(shift.result.hauls[i]!.shovel, shovels(mine)),
   })) ?? [], [shift]);
   // The same sites are kept while their places stay the same, because the ground has to be levelled again for new ones.
-  const planned = useMemo(() => (playback ? planSites(mine, playback) : null), [playback]);
+  const planned = useMemo(() => (playback ? planSites(mine, playback, { leaves, dragline }) : null), [playback, leaves, dragline]);
   const sites = useMemo(() => planned, [JSON.stringify(planned)]);
   const fleet = useMemo((): FleetShow | null => {
     if (!playback) return null;
@@ -300,7 +303,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
           ))}
         </fieldset>
 
-        {several ? <FleetForm mine={mine} text={fleetText} onText={setFleetText} /> : (
+        {several ? <FleetForm mine={mine} text={fleetText} onText={setFleetText} leaves={leaves} onLeaves={bingham ? null : setLeaves} /> : (
         <div className="trip">
           <label>
             Start
@@ -398,7 +401,8 @@ function Planner({ original, opened, onOpen, onBingham }: {
               onPlace={(id) => setSelection({ kind: "place", id })} />
           </Suspense>
         )}
-        {fleet && <Player show={fleet} onShowNames={setShowNames} machines={machines} onMachines={setMachines} />}
+        {fleet && <Player show={fleet} onShowNames={setShowNames} machines={machines} onMachines={setMachines}
+          dragline={dragline} onDragline={bingham ? null : setDragline} />}
         {fleet && fleet.picked >= 0 && !selection && <TruckCard show={fleet} onLook={changeLook} />}
         {in3D && editing && <p className="view-hint">To draw or change roads, switch back to the map.</p>}
         <Legend machines={!in3D && Boolean(fleet?.sites)} mine={mine} plan={shownPlan} fleet={shift && routes.map(({ colour }, i) => [shift.result.hauls[i]!.shovel, colour])} heights={!(in3D && realRoads)} />

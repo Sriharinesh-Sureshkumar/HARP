@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { clockText, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
+import { clockText, hopperAt, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
 import { placeName } from "./format";
 import { Assumed, Info } from "./Info";
 
@@ -20,8 +20,9 @@ function useClock(clock: Clock): void {
   }, [clock]);
 }
 
-export function Player({ show, onShowNames, machines, onMachines }: {
+export function Player({ show, onShowNames, machines, onMachines, dragline, onDragline }: {
   show: FleetShow; onShowNames: (on: boolean) => void; machines: boolean; onMachines: (on: boolean) => void;
+  dragline: boolean; onDragline: ((on: boolean) => void) | null; // null on Bingham Canyon
 }) {
   const { clock, playback } = show;
   useClock(clock);
@@ -33,7 +34,9 @@ export function Player({ show, onShowNames, machines, onMachines }: {
       const waiting = queues(playback, clock.time);
       for (const tag of document.querySelectorAll<HTMLElement>("[data-waiting]")) {
         const count = waiting.get(tag.dataset.waiting!) ?? 0;
-        const words = count ? `${count} waiting` : "";
+        const hopper = playback.hoppers.get(tag.dataset.waiting!);
+        const words = [count && `${count} waiting`, hopper && `hopper ${Math.round((100 * hopperAt(hopper, clock.time)) / hopper.size)}% full`]
+          .filter(Boolean).join(", ");
         if (tag.textContent !== words) tag.textContent = words;
       }
     };
@@ -68,14 +71,24 @@ export function Player({ show, onShowNames, machines, onMachines }: {
         <input type="checkbox" checked={machines} onChange={(event) => onMachines(event.target.checked)} />
         Machines
       </label>
+      {onDragline && (
+        <label className="tick">
+          <input type="checkbox" checked={dragline} disabled={!machines} onChange={(event) => onDragline(event.target.checked)} />
+          Dragline
+        </label>
+      )}
       <Info about="the moving trucks">
         <p>A dot with a white centre is an empty truck. Zoom in on the 3D view to see trucks at true size. Click a truck to follow it.</p>
         <p>Times come from the simulation. The gaps between queued trucks are only for drawing, and some mines drive on the left.</p>
         <p>Trucks do not slow each other down, so they can pass through each other. In a real mine they queue on the road too.</p>
         <p>Shovels load in time with the simulation, one bucket for each pass. Drills, dozers, the grader and the water truck are only for show: they change no result.</p>
+        <p>The crusher runs while its hopper holds rock, as in the simulation. The plant, belts, tunnel{onDragline && ", road trucks"} and stockpile are a drawing of the steps, not a real layout.</p>
+        {onDragline
+          ? <p>A dragline strips soft cover off flat coal seams. It is only for show too.</p>
+          : <p>Bingham Canyon's ore really leaves on a conveyor through a tunnel about 3 miles long. The place of this tunnel is not the real one.</p>}
       </Info>
       <Assumed things={["trucks keep right", "the space between queued trucks"]} />
-      {machines && <span className="assumed">Only for show: drills, dozers, grader and water truck.</span>}
+      {machines && <span className="assumed">Only for show: drills, dozers, grader, water truck{dragline && ", dragline"} and the plant’s layout.</span>}
     </div>
   );
 }

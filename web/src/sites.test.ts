@@ -4,8 +4,9 @@ import loadingData from "../../harp/data/loading.json";
 import type { FleetResult, MineMap } from "./api";
 import { reachTo } from "./machines3d";
 import { BOOM_M, STICK_M } from "./machinemodel";
-import { buildPlayback, diggingAt, stateAt } from "./playback";
-import { clearOfRoads, dozerAt, drillAt, HOLES, patrolAt, planSites } from "./sites";
+import { buildPlayback, diggingAt, hopperAt, stateAt } from "./playback";
+import { clearOfRoads, dozerAt, draglineAt, drillAt, HOLES, HOPPER_M, patrolAt, planSites, ROAD_TRUCKS, roadTruckAt, TUNNEL_FAR_M, wasteAt } from "./sites";
+import { LENGTH_M } from "./truckmodel";
 
 // A two-way road 1,000 m east, with the shovel at its west end and a waste dump at the east end.
 const points = [[0, 0, 0], [1000, 0, 0]];
@@ -84,5 +85,60 @@ describe("machines for show", () => {
       const s = patrolAt(loaded, empty, time, 20)!;
       return [s.x, s.y];
     });
+  });
+});
+
+describe("the crushing plant", () => {
+  const withCrusher = { ...mine, places: [mine.places[0]!, { id: "c", kind: "crusher", junction: "b" }] } as MineMap;
+  // Loads of 80 t land at 160 and 200 s. The crusher takes 100 s for each.
+  const build = () => buildPlayback({
+    loading: { passes: 4, payload_t: 80, to_load_seconds: 10, load_seconds: 40, to_dump_seconds: 10, dump_seconds: 20 },
+    worked_hours: 1, hauls: [{ shovel: "s", dump: "c", working: 2 }],
+    crushers: { c: { rate_t_per_h: 2880, hopper_t: 160 } },
+    routes: [{ loaded: { roads, points: there }, empty: { roads, points: back } }],
+    visits: [[0, 1, 0, 0, 50], [1, 1, 0, 50, 100], [0, 0, 150, 150, 180], [1, 0, 200, 200, 230], [0, 1, 280, 280, 330]],
+  } as unknown as FleetResult, withCrusher, {});
+  it("fills and empties the hopper as the simulation does", () => {
+    const hopper = build().hoppers.get("c")!;
+    expect([159, 160, 210, 260, 310, 360, 400].map((time) => Math.round(hopperAt(hopper, time)))).toEqual([0, 80, 120, 80, 40, 0, 0]);
+  });
+  it("keeps the plant off the roads and backs trucks up to the hopper", () => {
+    const playback = build();
+    const [plant] = planSites(withCrusher, playback).plants;
+    for (const along of [0, 20, plant!.belt])
+      expect(clearOfRoads(withCrusher, plant!.x + plant!.east * along, plant!.y + plant!.north * along)).toBeGreaterThan(0);
+    const { x, y, east, north, tip } = stateAt(playback.trucks[0]!, 166, playback.timing); // tipping
+    expect(tip).toBeGreaterThan(0.9);
+    const tail = [x - (east * LENGTH_M) / 2, y - (north * LENGTH_M) / 2];
+    expect(Math.hypot(tail[0]! - plant!.x, tail[1]! - plant!.y)).toBeLessThan(HOPPER_M / 2 + 0.1);
+  });
+  it("never makes a truck jump while it tips", () => {
+    const playback = build();
+    planSites(withCrusher, playback);
+    for (let time = 140; time < 200; time += 0.1) {
+      const [a, b] = [stateAt(playback.trucks[0]!, time, playback.timing), stateAt(playback.trucks[0]!, time + 0.1, playback.timing)];
+      expect(Math.hypot(a.x - b.x, a.y - b.y), `at ${time}`).toBeLessThan(1.6);
+      expect(Math.abs(a.fill - b.fill)).toBeLessThan(0.1);
+    }
+  });
+  it("draws a stockpile and a tunnel on your own map, but a belt straight into the tunnel on Bingham", () => {
+    expect(planSites(withCrusher, build(), { leaves: "road", dragline: true })).toMatchObject({ plants: [{ leaves: "road", tunnel: {} }], draglines: [{}] });
+    const bingham = { ...withCrusher, ground: "bingham" };
+    expect(planSites(bingham, build(), { leaves: "road", dragline: true })).toMatchObject({ plants: [{ leaves: "belt", tunnel: null }], draglines: [] });
+  });
+  it("leaves room between road trucks", () => {
+    for (let time = 0; time < 600; time += 0.5) {
+      const seen = Array.from({ length: ROAD_TRUCKS }, (_, n) => roadTruckAt(time, n, TUNNEL_FAR_M)).filter((truck) => truck !== null);
+      seen.forEach((a, i) => seen.slice(i + 1).forEach((b) =>
+        expect(Math.hypot(a.along - b.along, (a.across - b.across) * 2.6), `at ${time}`).toBeGreaterThan(5)));
+    }
+  });
+  it("grows the waste pile with each load, then stops", () => {
+    expect([0, 1, 6, 7].map((loads) => wasteAt(loads).heaps)).toEqual([0, 1, 6, 1]);
+    expect([0, 60, 500].map((loads) => wasteAt(loads).pile)).toEqual([0, 1, 1]);
+  });
+  it("swings the dragline without jumps", () => {
+    for (let time = 0; time < 120; time += 0.1)
+      for (const part of ["swing", "out", "up"] as const) expect(Math.abs(draglineAt(time)[part] - draglineAt(time + 0.1)[part])).toBeLessThan(0.02);
   });
 });

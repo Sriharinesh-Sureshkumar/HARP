@@ -306,7 +306,10 @@ def main():
             "surface": "B", "blocked": road["blocked"], "points": shape,
         })
     places = [{"id": "crusher", "kind": "crusher", "junction": str(crusher["node"]), "certainty": "approximate",
-               "note": "Closest road point to the pit end of the ore conveyor mapped in OpenStreetMap."}]
+               "crusher_t_per_h": 4536,  # 120,000 x 0.9072 / 24
+               "note": "Closest road point to the pit end of the ore conveyor mapped in OpenStreetMap. "
+                       "Its limit is 120,000 short tons a day, worked without a stop, from a 1992 description at "
+                       "https://utahrails.net/bingham/bingham-1992.php. The crusher has been moved since."}]
     places += [{"id": i, "kind": k, "junction": str(j), "certainty": c, "note": n} for i, k, j, c, n in PLACES]
 
     data = {

@@ -166,8 +166,11 @@ def read_harp(data):
         problems.append("'places' must be a list, with each place in curly brackets.")
         listed = []
     for p in listed:
+        limit = p.get("crusher_t_per_h")
         place = Place(str(p.get("id")), p.get("kind"), str(p.get("junction")), p.get("note", ""),
-                      str(p.get("certainty") or ""))
+                      str(p.get("certainty") or ""), None if limit is None else number(limit))
+        if limit is not None and (place.crusher_t_per_h is None or place.crusher_t_per_h < 1):
+            problems.append(f"Place '{place.id}' needs a crusher_t_per_h of 1 or more, or none.")
         if place.id in places:
             problems.append(f"There are two places called '{place.id}'.")
         if place.kind not in PLACE_KINDS:
@@ -226,7 +229,7 @@ def to_harp(network):
                    "speed_limit_kmh": r.speed_limit_kmh, "width": r.width, "design": r.design, "points": [list(p) for p in r.points]}
                   for r in network.roads.values()],
         "places": [{"id": p.id, "kind": p.kind, "junction": p.junction, "note": str(p.note or ""),
-                    "certainty": p.certainty}
+                    "certainty": p.certainty, "crusher_t_per_h": p.crusher_t_per_h}
                    for p in network.places.values()],
     }
 

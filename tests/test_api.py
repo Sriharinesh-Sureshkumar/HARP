@@ -126,8 +126,21 @@ def test_fleet_on_your_own_map_with_a_shorter_shift():
     assert 0 < less["tonnes"] < full["tonnes"]
 
 
+def test_a_crusher_limit_holds_the_fleet_back():
+    request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL}
+    normal = client.post("/api/fleet", json=request).json()
+    slow = client.post("/api/fleet", json={**request, "crushers": {"crusher": {"rate_t_per_h": 200}}}).json()
+    assert normal["crushers"]["crusher"]["rate_t_per_h"] == 2354 and normal["crushers"]["crusher"]["hopper_t"] == 145
+    crusher = slow["crushers"]["crusher"]
+    assert crusher["hopper_t"] == 145 and crusher["crushed_t"] <= 200 * 8
+    assert crusher["crushed_t"] + crusher["left_t"] == pytest.approx(slow["tonnes"], abs=0.2)
+    assert slow["tonnes"] < normal["tonnes"] and any("limit of 200 t/h" in note for note in slow["notes"])
+
+
 @pytest.mark.parametrize("changes, message", [
     ({"hauls": []}, "hauls"), ({"hours": 99}, "at most 24"), ({"dump_spots": {"shovel_east": 2}}, "No trucks dump at"),
+    ({"crushers": {"waste_dump_north_east": {}}}, "No trucks dump at a crusher"),
+    ({"crushers": {"crusher": {"hopper_t": 20}}}, "less than one truckload"),
     ({"hauls": [{"shovel": "crusher", "dump": "shovel_east", "trucks": 1}]}, "not a shovel"),
     ({"loading": {"load_seconds": 1, "to_load_seconds": 0}, "hours": 24}, "too short"),
 ])

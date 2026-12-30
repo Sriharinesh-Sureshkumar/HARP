@@ -1019,3 +1019,52 @@ Next is a 3D view of the roads. A full 3D model of the mine moves to version 2.
 
 **Commands and results:** `python -m pytest -q`: 249 passed, 1 expected failure (road 2).
 `npm test`: 66 passed. `npm run build`: succeeded.
+
+---
+
+## 2026-12-30: Task 18, 3D view of the roads
+
+**Why:** heights and ramps are hard to understand on a flat map.
+
+**Owner's decision:** the roads-only 3D view comes first and must work for every map. Bingham
+Canyon then also gets its ground surface. This changes Task 17, which put all ground surfaces in
+version 2. For other maps, the ground surface is still for later.
+
+**What was built**
+- A "Map" and "3D" switch above the map. It works while planning and while editing.
+- Roads are strips at their real heights, on thin posts above a flat grid. A faint copy of each
+  road lies on the grid. Colours, routes, closed roads, one-way arrows and names match the map.
+- Turn, move and zoom, "Reset view", "From above", and an arrow that shows and restores north.
+- A height stretch from none to 5 times. It starts at none, so slopes look as steep as they are.
+- Clicking a road or place gives the same choices as on the map.
+
+**How it works**
+- Three.js (`three`, MIT licence) draws the picture. `web/src/roads3d.ts` works out the shapes as
+  plain numbers, so they are tested without a screen.
+- Roads keep about the same width on the screen, or they would vanish on a mine 5 km wide. The
+  page says that road width is not to scale.
+- The picture is drawn only when something changes.
+- The 3D code is 143 kB compressed, and is downloaded only when 3D is first opened.
+
+**Problems and fixes**
+- Place names blocked dragging. Drags now pass through them, and clicks still work.
+- Tips of posts showed through the road as white specks. Posts now stop just below it.
+
+**Checks**
+- 12 new tests with positions worked out by hand: strip edges, square corners, turning back,
+  posts, arrows, grid size and camera distance.
+- In the browser: Bingham Canyon, a closed road, a drawn mine, an empty map, and switching views
+  25 times. On a phone screen, only the layout was checked, not touch.
+
+**Known limits**
+- Posts are a drawing aid, not real supports, and the ground is not shown.
+- Drawing is done on the map, not in 3D.
+- On a phone, the legend and controls cover part of the view.
+
+**Files:** added `web/src/MineView3D.tsx`, `web/src/roads3d.ts` and its test. Changed
+`web/src/App.tsx`, `web/src/styles.css`, `web/package.json`, `web/package-lock.json` and
+`README.md`.
+
+**Commands and results:** `npm test`: 78 passed. `npm run build`: succeeded, with a note that the
+3D file is over 500 kB before compression. `python -m pytest -q`: 249 passed, 1 expected failure
+(road 2).

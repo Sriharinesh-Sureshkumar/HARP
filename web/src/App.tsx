@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { checkMap, getMapWhenAwake, getPlan, Problem, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
 import { beginEditing, emptyMap, moveJunction, plainMap, setCorners, type Draft, type Editing } from "./edit";
@@ -6,6 +6,12 @@ import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRan
 import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
+
+// The 3D library is large, so it is only fetched when someone asks for 3D.
+const MineView3D = lazy(() =>
+  import("./MineView3D").catch(() => ({
+    default: () => <p className="view-message">The 3D view could not be loaded. Check your connection, then reload the page.</p>,
+  })));
 
 const NO_WARNINGS: Warnings = { warnings: [], more_warnings: 0 };
 const PLAN_DELAY_MS = 300; // waits for quick changes to finish before asking
@@ -71,6 +77,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [speedText, setSpeedText] = useState("");
   const [gradeText, setGradeText] = useState("");
   const [selection, setSelection] = useState<Selection>(null);
+  const [in3D, setIn3D] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -184,6 +191,10 @@ function Planner({ original, opened, onOpen, onBingham }: {
     setEnd(start);
   };
 
+  const selectedRoad = editing
+    ? (editing.picked && "road" in editing.picked ? editing.picked.road : null)
+    : selection?.kind === "road" ? selection.id : null;
+
   return (
     <div className="page">
       <section className="panel" aria-label="Trip">
@@ -270,15 +281,32 @@ function Planner({ original, opened, onOpen, onBingham }: {
         </p>
       </section>
 
-      <div className="map-area">
+      <div className={`map-area${in3D ? " in-3d" : ""}`}>
+        <fieldset className="choices view-switch">
+          <legend className="hidden">View</legend>
+          {[false, true].map((three) => (
+            <label key={String(three)}>
+              <input type="radio" name="view" checked={in3D === three} onChange={() => setIn3D(three)} />
+              <span>{three ? "3D" : "Map"}</span>
+            </label>
+          ))}
+        </fieldset>
         <MineMapView mine={mine} own={opened !== null} plan={editing ? null : plan} closed={closed} start={start} end={end}
           editing={editing} onEditing={setEditing}
           onCorners={(road, corners) => change(setCorners(draft, road, corners))}
           onMoveJunction={(junction, x, y) => change(moveJunction(draft, junction, x, y))}
-          selectedRoad={editing ? (editing.picked && "road" in editing.picked ? editing.picked.road : null)
-            : selection?.kind === "road" ? selection.id : null}
+          selectedRoad={selectedRoad}
           onRoad={(id) => setSelection({ kind: "road", id })}
           onPlace={(id) => setSelection({ kind: "place", id })} />
+        {in3D && (
+          <Suspense fallback={<p className="view-message" role="status">Opening the 3D view…</p>}>
+            <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={editing ? null : plan} closed={closed}
+              start={start} end={end} selectedRoad={selectedRoad}
+              onRoad={(id) => setSelection({ kind: "road", id })}
+              onPlace={(id) => setSelection({ kind: "place", id })} />
+          </Suspense>
+        )}
+        {in3D && editing && <p className="view-hint">To draw or change roads, switch back to the map.</p>}
         <Legend mine={mine} plan={editing ? null : plan} />
         {selection && !editing && (
           <Details selection={selection} mine={mine} closed={closed} onToggleRoad={toggleRoad}

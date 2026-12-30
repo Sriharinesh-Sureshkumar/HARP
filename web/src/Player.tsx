@@ -20,7 +20,9 @@ function useClock(clock: Clock): void {
   }, [clock]);
 }
 
-export function Player({ show, onShowNames }: { show: FleetShow; onShowNames: (on: boolean) => void }) {
+export function Player({ show, onShowNames, machines, onMachines }: {
+  show: FleetShow; onShowNames: (on: boolean) => void; machines: boolean; onMachines: (on: boolean) => void;
+}) {
   const { clock, playback } = show;
   useClock(clock);
   const bar = useRef<HTMLDivElement>(null);
@@ -62,12 +64,18 @@ export function Player({ show, onShowNames }: { show: FleetShow; onShowNames: (o
         <input type="checkbox" checked={show.showNames} onChange={(event) => onShowNames(event.target.checked)} />
         Names
       </label>
+      <label className="tick">
+        <input type="checkbox" checked={machines} onChange={(event) => onMachines(event.target.checked)} />
+        Machines
+      </label>
       <Info about="the moving trucks">
         <p>A dot with a white centre is an empty truck. Zoom in on the 3D view to see trucks at true size. Click a truck to follow it.</p>
         <p>Times come from the simulation. The gaps between queued trucks are only for drawing, and some mines drive on the left.</p>
         <p>Trucks do not slow each other down, so they can pass through each other. In a real mine they queue on the road too.</p>
+        <p>Shovels load in time with the simulation, one bucket for each pass. Drills, dozers, the grader and the water truck are only for show: they change no result.</p>
       </Info>
       <Assumed things={["trucks keep right", "the space between queued trucks"]} />
+      {machines && <span className="assumed">Only for show: drills, dozers, grader and water truck.</span>}
     </div>
   );
 }

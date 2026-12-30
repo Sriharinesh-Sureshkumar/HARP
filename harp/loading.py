@@ -115,7 +115,7 @@ def load_truck_with(truck, loading=Loading()):
         warnings.append(f"Trucks run light, at {percent:.0f}% of the rated payload. One more pass {reason}.")
     lift = DATA["loader"]["rated_payload_t"]
     if bucket_t > lift * 1.005:
-        warnings.append(f"One pass is {bucket_t:.1f} t. A {DATA['loader']['name']} is rated for {lift} t, so this needs a bigger loader.")
+        warnings.append(f"One pass is {bucket_t:.1f} t. A {DATA['loader']['name']} is rated for {lift} t, so this needs a bigger shovel.")
 
     return Load(
         passes=passes, payload_t=round(payload, 1), payload_percent=percent, body_percent=100 * payload / room_t,

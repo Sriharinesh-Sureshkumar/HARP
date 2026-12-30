@@ -23,9 +23,9 @@ def test_route_shows_time_fuel_range_and_the_warning(capsys):
     code, out, _ = run(capsys, "route", "shovel_east", "waste_dump_north_east")
     assert code == 0
     assert "loaded" in out and "safe driving" in out
-    assert "87.1 t in 4 passes" in out
-    assert "Shortest   15.49 km    49.1 min    158 L (140 to 176)" in out
-    assert "Fastest    15.73 km    48.5 min    156 L (138 to 174)" in out
+    assert "83.5 t in 5 passes" in out
+    assert "Shortest   15.49 km    48.0 min    154 L (136 to 172)" in out
+    assert "Fastest    15.73 km    47.5 min    152 L (135 to 170)" in out
     assert "Not for real operating or safety decisions" in out
 
 
@@ -34,13 +34,13 @@ def test_round_trip_swaps_the_load(capsys):
     assert "shovel 1 to crusher, loaded" in out
     assert "crusher to shovel 1, empty" in out
     minutes = {line.split()[0]: float(line.split()[3]) for line in out.splitlines() if line.startswith(("  Driving", "  Total"))}
-    # Loading 4 x 32 s, dumping 52.5 s, and 29.45 s and 26.6 s to get in place: 3.94 minutes.
-    assert minutes["Total"] - minutes["Driving"] == pytest.approx(3.94, abs=0.11)
+    # Loading 5 x 32 s, dumping 52.5 s, and 29.45 s and 26.6 s to get in place: 4.48 minutes.
+    assert minutes["Total"] - minutes["Driving"] == pytest.approx(4.48, abs=0.11)
 
 
 def test_load(capsys):
     _, out, _ = run(capsys, "load", "--fill", 67.5, "--pass-time", 40)
-    assert "89.1 t" in out and "5, of 17.8 t" in out and "200 s" in out
+    assert "90.7 t" in out and "7, of 13.0 t" in out and "280 s" in out
     code, _, err = run(capsys, "load", "--passes", 9)
     assert code == 1 and "9 passes" in err
 
@@ -49,7 +49,7 @@ def test_a_lighter_load_is_faster(capsys):
     trip = ("route", "shovel 1", "crusher", *SMALL)
     _, normal, _ = run(capsys, *trip)
     _, light, _ = run(capsys, *trip, "--passes", 1)
-    assert "21.8 t in 1 pass" in light and "Trucks run light" in light and light != normal
+    assert "16.7 t in 1 pass" in light and "Trucks run light" in light and light != normal
 
 
 def test_fleet(capsys):

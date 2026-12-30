@@ -27,7 +27,7 @@ export const TIP_ANGLE = (() => {
 
 type Part = THREE.BufferGeometry;
 
-function painted(shape: Part, colour: string): Part {
+export function painted(shape: Part, colour: string): Part {
   const flat = shape.index ? shape.toNonIndexed() : shape;
   const { r, g, b } = new THREE.Color(colour);
   const count = flat.getAttribute("position").count;
@@ -37,14 +37,14 @@ function painted(shape: Part, colour: string): Part {
 }
 
 /** A box between two corners. */
-function block([x0, y0, z0]: number[], [x1, y1, z1]: number[], colour: string): Part {
+export function block([x0, y0, z0]: number[], [x1, y1, z1]: number[], colour: string): Part {
   const box = new THREE.BoxGeometry(x1! - x0!, y1! - y0!, z1! - z0!);
   box.translate((x0! + x1!) / 2, (y0! + y1!) / 2, (z0! + z1!) / 2);
   return painted(box, colour);
 }
 
 /** A sheet of steel across the truck, from one height and length to another. */
-function sheet([z0, y0]: number[], [z1, y1]: number[], halfWidth: number, thick: number, colour: string): Part {
+export function sheet([z0, y0]: number[], [z1, y1]: number[], halfWidth: number, thick: number, colour: string): Part {
   const [dz, dy] = [z1! - z0!, y1! - y0!];
   const box = new THREE.BoxGeometry(halfWidth * 2, thick, Math.hypot(dz, dy));
   box.rotateX(-Math.atan2(dy, dz));
@@ -52,7 +52,7 @@ function sheet([z0, y0]: number[], [z1, y1]: number[], halfWidth: number, thick:
   return painted(box, colour);
 }
 
-function wheel(x: number, z: number, wide: number): Part[] {
+export function wheel(x: number, z: number, wide: number): Part[] {
   const turn = (shape: Part) => shape.rotateZ(Math.PI / 2).translate(x, WHEEL, z);
   return [
     painted(turn(new THREE.CylinderGeometry(WHEEL, WHEEL, wide, 18)), "#2b2b2b"),
@@ -106,8 +106,11 @@ export function bodyShape(): Part {
   ]).translate(0, -HINGE.y, -HINGE.z);
 }
 
+/** The middle of the load, ahead of the middle of the truck. */
+export const LOAD_AT = (FLOOR_BACK[0]! + FLOOR_FRONT[0]!) / 2 + 0.3;
+
 /** Where the bottom of the rock is, from the hinge. */
-export const ROCK_BASE = new THREE.Vector3(0, 2.85 - HINGE.y, (FLOOR_BACK[0]! + FLOOR_FRONT[0]!) / 2 + 0.3 - HINGE.z);
+export const ROCK_BASE = new THREE.Vector3(0, 2.85 - HINGE.y, LOAD_AT - HINGE.z);
 
 /** A heap of rock with its bottom at 0. Its height is changed as buckets are added. */
 export function rockShape(): Part {

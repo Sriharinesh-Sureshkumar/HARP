@@ -10,26 +10,31 @@
     "swell_percent": 66.9
   },
   "fill": {
-    "note": "Bucket fill for loader buckets, middle of each of Cat's ranges: 80 to 95%, 75 to 90% and 60 to 75%. Not valid for hydraulic mining shovels.",
+    "note": "Bucket fill for mining shovels. The thesis quotes 81 to 93% from Beyglou et al. (2017), for rock blasted to a good size. Using its top, middle and bottom for well, average and poor blasting is our own choice. Cat says that its published loader values are not valid for mining shovels.",
     "source": {
-      "title": "Caterpillar, Bucket Fill Factors",
-      "url": "https://www.cat.com/en_US/articles/ci-articles/bucket-fill-factors.html"
+      "title": "Meijer, An assessment of the underlying causes for the difference between theoretical and real-world production rates of mining shovels, TU Delft, section 3.7.1",
+      "url": "https://repository.tudelft.nl/file/File_534d1836-05db-49a7-aa7d-40b515a10400?preview=1"
     },
-    "percent": { "well": 87.5, "average": 82.5, "poor": 67.5 },
+    "percent": { "well": 93, "average": 87, "poor": 81 },
     "normal": "average"
   },
   "loader": {
-    "name": "Cat 992",
-    "note": "An example that Cat matches to the 777. It is not Bingham Canyon's real loading machine. The rated payload is from Cat, for the standard lift. The bucket size is assumed, inside Cat's range of 11.5 to 24.5 m3: well blasted rock fills it to the rated payload.",
+    "name": "Cat 6020",
+    "note": "A hydraulic mining shovel with a backhoe front. Cat's sheet says it fills a 777 in 4 to 5 passes. It is an example, not Bingham Canyon's real shovel. The bucket is the standard rock bucket, heaped 1:1. The rated payload is from Cat's product page and equals 12.0 m3 x 1.8 t/m3, the heaviest loose rock on the sheet for this bucket.",
     "source": {
-      "title": "Caterpillar, 992 Wheel Loader",
-      "url": "https://www.cat.com/en_US/products/new/equipment/wheel-loaders/large-wheel-loaders/108700.html"
+      "title": "Caterpillar, 6020 Hydraulic Mining Shovel, Technical Specifications, pages 3 and 5",
+      "url": "https://s7d2.scene7.com/is/content/Caterpillar/CM20240220-31ab5-16ec1"
     },
-    "rated_payload_t": 23.1,
-    "bucket_m3": 16.5
+    "payload_source": {
+      "title": "Caterpillar, 6020 Hydraulic Mining Shovel",
+      "url": "https://www.cat.com/en_US/products/new/equipment/hydraulic-mining-shovels/hydraulic-mining-shovels/124120.html"
+    },
+    "rated_payload_t": 21.6,
+    "bucket_m3": 12.0,
+    "size": { "boom_m": 8.7, "stick_m": 3.9, "bucket_width_m": 3.45, "eye_level_m": 5.5, "longest_reach_m": 15.9 }
   },
   "seconds": {
-    "note": "Averages measured on a Cat 785, a bigger truck, loaded by an R9250 excavator (Table 8). The time per pass is assumed: 127 s of loading shared between 4 passes.",
+    "note": "Averages measured on a Cat 785, a bigger truck, loaded by an R9250 excavator (Table 8). The time per pass is assumed: 127 s of loading shared between 4 passes. The thesis above used 35 s for each shovel cycle in its calculations and measured 28 s at one mine.",
     "source": {
       "title": "Enkhchuluun, Batgerel and Ping, Cycle Time Analysis of Open Pit Mining Dump Trucks, International Journal of Geosciences 14, 2023, p. 706",
       "url": "https://www.scirp.org/pdf/ijg_2023081610254581.pdf"

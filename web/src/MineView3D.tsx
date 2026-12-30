@@ -16,6 +16,7 @@ import { Assumed, Info } from "./Info";
 import { liftTowardsEye } from "./lift";
 import { waitingCount } from "./MineMapView";
 import type { FleetShow } from "./playback";
+import { addMachines } from "./machines3d";
 import { addTrucks, type Trucks3D } from "./trucks3d";
 import { BERM, ruleWidth, TRUCK_WIDTH_M, widthOf } from "./width";
 
@@ -130,6 +131,8 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
     let shown: GroundMesh | null = null;
     const finest = Math.max(stage.detail, heaviest) as Detail;
     const roads = mine.roads.map((road) => ({ points: road.points, width: road.blocked ? BLOCKED_ROAD_M : widthOf(road) }));
+    for (const { x, y, height, radius } of fleet?.sites?.pads ?? [])
+      roads.push({ points: [[x - 1, y, height], [x + 1, y, height]], width: 2 * radius }); // level ground for machines
     const show = async (detail: Detail) => {
       const made = await makeGround({ detail, roads, centre, flat: rgb("#cdbb98"), steep: rgb("#86714f"), light: LIGHT }, stop.signal);
       if (stop.signal.aborted) return;
@@ -157,7 +160,7 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
       setGroundNote(null);
       stage.draw();
     };
-  }, [stage, grounded, mine, tries]);
+  }, [stage, grounded, mine, tries, fleet?.sites]);
 
   // Earth colours or the photo. The photo is downloaded only when it is chosen.
   useEffect(() => {
@@ -256,11 +259,13 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
   const show = useRef(fleet);
   show.current = fleet;
   const trucks = useRef<Trucks3D | null>(null);
+  const machines = useRef<ReturnType<typeof addMachines> | null>(null);
   const move = useRef(() => {});
   move.current = () => {
     const [now, made] = [show.current, trucks.current];
     if (!stage || !now || !made) return;
     made.update(now.clock.time, stretch);
+    machines.current?.update(now.clock.time, stretch);
     stage.follow(now.picked >= 0 ? made.spot(now.picked) : null);
     stage.draw();
   };
@@ -276,6 +281,16 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
       stage.draw();
     };
   }, [stage, fleet?.playback]);
+  useEffect(() => {
+    if (!stage || !fleet?.sites) return;
+    const made = (machines.current = addMachines(stage.world.parent!, fleet.sites, fleet.playback, centre, stage.lift));
+    move.current();
+    return () => {
+      made.remove();
+      machines.current = null;
+      stage.draw();
+    };
+  }, [stage, fleet?.sites, fleet?.playback]);
   useEffect(() => {
     if (!fleet) return;
     trucks.current?.wear(fleet.names, fleet.colours, fleet.picked, fleet.showNames);

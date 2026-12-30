@@ -36,7 +36,7 @@ describe("where a truck is", () => {
     expect(at(0, 205).x).toBeCloseTo(500);
   });
   it("fills one bucket at a time, and tips while dumping", () => {
-    expect([12, 21, 31, 41, 49.9].map((time) => at(0, time).fill)).toEqual([0, 0.25, 0.5, 0.75, 0.75]);
+    expect([12, 21, 31, 41, 48.9].map((time) => at(0, time).fill)).toEqual([0, 0.25, 0.5, 0.75, 0.75]);
     expect(at(0, 169)).toMatchObject({ tip: 1 });
     expect(at(0, 179.9).tip).toBeLessThan(0.1);
     expect(at(0, 179.9).fill).toBe(0);

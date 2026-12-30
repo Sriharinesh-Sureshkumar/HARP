@@ -6,6 +6,7 @@
 
 import truckData from "../../harp/data/cat_777.json";
 import type { FleetResult, MineMap, Point } from "./api";
+import type { Sites } from "./sites";
 import { ruleWidth, widthOf } from "./width";
 
 const QUEUE_GAP_M = truckData.size.length_m + 3; // assumed: from one truck's nose to the next one's
@@ -25,11 +26,12 @@ export interface Lane {
   length: number;
 }
 
-interface Stop { // a shovel or a dump: all visits in the order they are served
+export interface Stop { // a shovel or a dump: all visits in the order they are served
   arrive: number[];
   start: number[];
   leave: number[];
   spots: number;
+  trucks: number[];
 }
 
 interface Visit {
@@ -54,10 +56,11 @@ export interface Playback {
   trucks: Truck[];
   seconds: number;
   timing: Timing;
+  stops: Map<string, Stop>; // by place
   hauls: { shovel: string; dump: string }[];
 }
 
-interface Timing {
+export interface Timing {
   toLoad: number;
   load: number;
   toDump: number;
@@ -168,15 +171,16 @@ export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<
     const atShovel = row[AT_SHOVEL] === 1;
     const place = atShovel ? haul.shovel : haul.dump;
     let stop = stops.get(place);
-    if (!stop) stops.set(place, (stop = { arrive: [], start: [], leave: [], spots: atShovel ? 1 : spots[place] ?? 1 }));
+    if (!stop) stops.set(place, (stop = { arrive: [], start: [], leave: [], trucks: [], spots: atShovel ? 1 : spots[place] ?? 1 }));
     const [arrive, start, leave] = [row[ARRIVE]!, row[START]!, row[LEAVE]!];
     truck.visits.push({ atShovel, arrive, start, leave, stop, order: stop.arrive.length });
     stop.arrive.push(arrive);
     stop.start.push(start);
     stop.leave.push(leave);
+    stop.trucks.push(row[TRUCK]!);
   }
   const { to_load_seconds: toLoad, load_seconds: load, to_dump_seconds: toDump, dump_seconds: dump, passes, payload_t: payload } = result.loading;
-  return { trucks, seconds: result.worked_hours * 3600, timing: { toLoad, load, toDump, dump, passes, payload }, hauls: result.hauls };
+  return { trucks, seconds: result.worked_hours * 3600, timing: { toLoad, load, toDump, dump, passes, payload }, stops, hauls: result.hauls };
 }
 
 /** Trucks waiting at a stop, not counting those being served. */
@@ -241,8 +245,44 @@ export function stateAt(truck: Truck, time: number, timing: Timing): State {
   };
   if (since < inPlace) return { ...spot, fill: full, tip: 0, doing: atShovel ? "getting in place to load" : "getting in place to dump" };
   const done = work ? clamp((since - inPlace) / work) : 1;
-  if (atShovel) return { ...spot, fill: Math.floor(done * timing.passes + 1e-9) / timing.passes, tip: 0, doing: "loading" }; // one bucket at a time
+  if (atShovel) return { ...spot, fill: Math.min(1, bucketsIn(done * timing.passes) / timing.passes), tip: 0, doing: "loading" };
   return { ...spot, fill: clamp(1 - (done - 0.2) / 0.4), tip: Math.min(clamp(done / 0.35), clamp((1 - done) / 0.25)), doing: "dumping" };
+}
+
+const DUMPS_AT = 0.9; // assumed: the bucket opens for the last tenth of each pass
+
+/** Buckets in the truck after some passes, such as 2.95. Each one falls in at the end of its pass. */
+const bucketsIn = (passes: number) => {
+  const whole = Math.floor(passes + 1e-9);
+  return whole + clamp((passes - whole - DUMPS_AT) / (1 - DUMPS_AT));
+};
+
+/** What a shovel is doing. */
+export interface Digging {
+  truck: number | null; // the one being loaded
+  swing: number; // 0 over the rock pile, 1 over the truck
+  dig: number; // 0 bucket reaching out, 1 pulled in and full
+  full: boolean;
+  open: number; // 1 while the rock falls out
+}
+
+/** Assumed shares of each pass: swing back 25%, dig 40%, swing to the truck 25%, empty the bucket 10%. */
+export function diggingAt(stop: Stop, time: number, timing: Timing): Digging {
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  const last = countUpTo(stop.start, time) - 1;
+  const [start, leave] = [stop.start[last] ?? -Infinity, stop.leave[last] ?? -Infinity];
+  const since = time - start - timing.toLoad;
+  if (time < leave && since >= 0 && timing.load) {
+    const passes = Math.min(timing.passes - 1e-9, (since / timing.load) * timing.passes);
+    const part = passes % 1;
+    const at = { truck: stop.trucks[last]!, dig: 0, full: false, open: 0 };
+    if (part < 0.25) return { ...at, swing: passes < 1 ? 0 : 1 - smooth(part / 0.25) }; // the first pass starts at the pile
+    if (part < 0.65) return { ...at, swing: 0, dig: (part - 0.25) / 0.4, full: part > 0.5 };
+    if (part < DUMPS_AT) return { ...at, swing: smooth((part - 0.65) / 0.25), dig: 1, full: true };
+    const falling = (part - DUMPS_AT) / (1 - DUMPS_AT);
+    return { ...at, swing: 1, dig: 1, full: falling < 0.5, open: falling };
+  }
+  return { truck: null, swing: time >= leave ? 1 - smooth(clamp((time - leave) / 8)) : 0, dig: 0, full: false, open: 0 };
 }
 
 /** The stop a truck drives to after a visit. */
@@ -251,7 +291,7 @@ function nextStop(truck: Truck, index: number): Stop | undefined {
   return after?.stop;
 }
 
-function placed(lane: Lane, metres: number): Pick<State, "x" | "y" | "height" | "east" | "north" | "climb"> {
+export function placed(lane: Lane, metres: number): Pick<State, "x" | "y" | "height" | "east" | "north" | "climb"> {
   const [back, front] = [spotAt(lane, Math.max(0, metres - REACH_M)), spotAt(lane, Math.min(lane.length, metres + REACH_M))];
   const [dx, dy] = [front[0] - back[0], front[1] - back[1]];
   const size = Math.hypot(dx, dy);
@@ -370,5 +410,6 @@ export interface FleetShow {
   routes: { lines: Point[][]; colour: string }[]; // for each shovel
   picked: number; // the truck being followed, or -1
   showNames: boolean;
+  sites: Sites | null; // null when machines are switched off
   onPick: (truck: number) => void;
 }

@@ -73,7 +73,7 @@ def test_closing_a_road_replans_and_does_not_stick():
 
 def test_loading_changes_the_trip_and_does_not_stick():
     before = client.post("/api/plan", json=TRIP).json()
-    assert (before["loading"]["passes"], before["loading"]["payload_t"]) == (4, 87.1)
+    assert (before["loading"]["passes"], before["loading"]["payload_t"]) == (5, 83.5)
     light = client.post("/api/plan", json={**TRIP, "loading": {"passes": 2}}).json()
     assert light["fastest"]["seconds"] < before["fastest"]["seconds"]
     # A time changes the load's facts but not the route.

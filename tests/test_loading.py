@@ -34,8 +34,9 @@ def test_cats_crushed_stone_row():
 
 def test_poor_blasting_needs_another_pass():
     passes = {name: load_truck_with(TRUCK, Loading(fill_percent=fill)).passes for name, fill in FILL.items()}
-    assert passes == {"well": 4, "average": 4, "poor": 5}
-    assert load_truck_with(TRUCK, Loading(fill_percent=FILL["well"])).warnings == ()  # the assumed bucket suits the loader
+    # 12 m3 x 1.6 t/m3 is 19.2 t: 17.9, 16.7 or 15.5 t a pass, and 96.707 t is 5.4, 5.8 or 6.2 of them.
+    assert passes == {"well": 5, "average": 5, "poor": 6}
+    assert load_truck_with(TRUCK, Loading(fill_percent=FILL["well"])).warnings == ()  # the bucket suits the shovel
 
 
 def test_a_whole_number_of_passes_is_not_lost_to_rounding():
@@ -62,7 +63,7 @@ def test_overloads_are_pointed_out(percent, word):
 
 @pytest.mark.parametrize("changes, message", [
     ({**HEAVY, "bucket_m3": TRUCK.payload_t * 1.21 / 20, "passes": 5}, "No load should be above 120%"),
-    ({"passes": 5}, "the body holds 64.1 m³"),
+    ({"passes": 7}, "the body holds 64.1 m³"),
     ({"bucket_m3": 90}, "smaller bucket"),
     ({"swell_percent": -5}, "Swell (%) must be from 0 to 150"),
     ({"passes": 2.5}, "whole number"),

@@ -1388,3 +1388,60 @@ second are not reported, because the test browser was hidden, which slows pictur
 
 **Commands and results:** `python -m pytest -q`: 368 passed, 1 expected failure (road 2). `npm test`:
 142 passed. `npm run build`: succeeded.
+
+## 2026-12-30: Task 24, a shovel and working machines
+
+**Options and choices** (made by the owner)
+- **Loading machine:** draw the Cat 992 loader the sums used, a hydraulic shovel with new sums, or an
+  electric rope shovel. Chosen: a hydraulic shovel. A rope shovel is usually too big for this truck.
+- **Other machines:** random spots, sensible spots, or none. Chosen: sensible spots, marked "only for
+  show" in red, with a switch.
+- **Blasting:** random explosions, one planned blast that affects the shift, or none. Chosen: a planned
+  blast, as its own task. Real blasts clear people and roads first, so random ones would look unsafe.
+- **Tunnel (next task):** Bingham's crushed ore really leaves on a conveyor about 5 miles long, about 3
+  miles of it in a tunnel. Chosen: a conveyor on Bingham, and road trucks as a choice on other maps.
+- **Dragline (next task):** made for soft cover over flat coal seams, not for a deep copper pit. Chosen:
+  only on the user's own maps.
+
+**New loading numbers:** the example machine is now a Cat 6020 hydraulic shovel.
+- From Cat's sheet: 12.0 m3 standard rock bucket, and 4 to 5 passes to fill a 777. The rated bucket load,
+  21.6 t, is from Cat's product page, and equals 12.0 m3 x the sheet's limit of 1.8 t/m3.
+- Bucket fill: 81 to 93% for mining shovels, from a TU Delft thesis that quotes Beyglou et al. (2017).
+  Well, average and poor blasting use its top, middle and bottom. That split is assumed.
+- Still assumed: 32 s for each pass. The same thesis used 35 s in its sums and measured 28 s at one mine.
+
+| | Cat 992 (before) | Cat 6020 (now) |
+|---|---|---|
+| Load | 87.1 t in 4 passes | 83.5 t in 5 passes |
+| Loading time | 128 s | 160 s |
+| 12 trucks, shovel east to crusher, 8 h | 14,459 t | 12,108 t |
+
+By hand: 12 m3 x 87% x 1.6 t/m3 = 16.7 t, and 96.7 / 16.7 = 5.8, so 5 whole passes. The site now warns
+that trucks run light, at 86%. Poor blasting carries more (93.3 t) only because its smaller buckets happen
+to divide better into the truck. It also takes one more pass.
+
+**How the machines work**
+- The shovel stands behind the truck, off the road and within the sheet's 15.9 m reach. Boom, stick and
+  bucket width are from the sheet. Each pass is split into swing back 25%, dig 40%, swing to the truck 25%
+  and empty the bucket 10%. That split is assumed.
+- A blast-hole drill works near each shovel, a dozer at each waste dump, and a water truck and a grader on
+  haul roads. Their positions, speeds and times are made up.
+- The ground is levelled under each machine, as it is beside roads.
+
+**Checks**
+- Tests: a truck's load grows only while the bucket is over it, the shovel's arm ends where it should,
+  machines stay off roads and apart, and nothing jumps.
+- In the browser: Bingham Canyon, the small example map, the flat map, the switch and a phone-sized screen.
+
+**Known limits**
+- Machines are drawn only for a shift, and only in their true size, so zoom in to see them.
+- The rock pile never gets smaller, and the drill's holes are never blasted.
+- Smoothness is not measured, because the test browser was hidden.
+
+**Files:** added in `web/src`: `sites.ts` and its test, `machinemodel.ts`, `machines3d.ts`. Changed
+`harp/data/loading.json`, `harp/loading.py`, `harp/cli.py`, `tests/test_api.py`, `tests/test_cli.py`,
+`tests/test_loading.py`, `README.md`, and in `web/src`: `App.tsx`, `LoadingPanel.tsx`, `MineView3D.tsx`,
+`Player.tsx`, `playback.ts` and its test, `styles.css`, `truckmodel.ts`, `trucks2d.ts`.
+
+**Commands and results:** `python -m pytest -q`: 368 passed, 1 expected failure (road 2). `npm test`:
+150 passed. `npm run build`: succeeded.

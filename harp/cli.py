@@ -36,7 +36,7 @@ LOADING_OPTIONS = (
     ("--swell", "swell_percent", "PERCENT", "how much bigger blasted rock is than solid rock"),
     ("--fill", "fill_percent", "PERCENT", "how full each bucket is. "
      + ", ".join(f"{name} blasting: {value:g}" for name, value in FILL.items())),
-    ("--bucket", "bucket_m3", "M3", "size of the loader's bucket"),
+    ("--bucket", "bucket_m3", "M3", "size of the shovel's bucket"),
     ("--passes", "passes", "NUMBER", "buckets for each truck. Without it: as many as fit"),
     ("--pass-time", "pass_seconds", "SECONDS", "time for each pass"),
     ("--loading-time", "load_seconds", "SECONDS", "the whole loading time, in place of passes x time"),
@@ -131,7 +131,7 @@ def show_load(options):
     print(f"  {'Get in place to dump':<21}{load.to_dump_seconds:.0f} s")
     print(f"  {'Dumping':<21}{load.dump_seconds:.0f} s")
     show_warnings(load)
-    print(f"\nRock, loader and times are examples unless you set them.\n{WARNING}")
+    print(f"\nRock, shovel and times are examples unless you set them.\n{WARNING}")
 
 
 def show_warnings(load):

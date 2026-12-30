@@ -2,7 +2,8 @@
 
 import type L from "leaflet";
 
-import { stateAt, type FleetShow } from "./playback";
+import { diggingAt, stateAt, type FleetShow } from "./playback";
+import { dozerAt, GRADER_KMH, patrolAt, WATER_KMH } from "./sites";
 
 const DOT_PX = 6.5; // radius
 const TRUCK_M = 5.4; // half a truck's length: zoomed in, a dot is as big as its truck
@@ -19,7 +20,7 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
   let moving = false;
 
   const draw = () => {
-    const { playback, clock, names, colours, picked, showNames } = show();
+    const { playback, clock, names, colours, picked, showNames, sites } = show();
     const [wide, high, sharp] = [box.clientWidth, box.clientHeight, window.devicePixelRatio || 1];
     if (canvas.width !== Math.round(wide * sharp) || canvas.height !== Math.round(high * sharp)) {
       canvas.width = Math.round(wide * sharp);
@@ -44,6 +45,44 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
     });
     pen.font = "600 12px Bahnschrift, 'DIN Alternate', 'Segoe UI', sans-serif";
     pen.textAlign = "center";
+    if (sites) {
+      // Working machines: small squares. A shovel has a line for its arm.
+      const square = (x: number, y: number, metres: number, arm?: [number, number]) => {
+        const at = map.latLngToContainerPoint([y, x]);
+        const r = Math.max(4, metres * 2 ** map.getZoom());
+        if (arm) {
+          const [east, north] = arm;
+          const long = Math.max(13, 11 * 2 ** map.getZoom());
+          pen.beginPath();
+          pen.moveTo(at.x, at.y);
+          pen.lineTo(at.x + east * long, at.y - north * long);
+          pen.lineWidth = 3;
+          pen.strokeStyle = "#1f2b33";
+          pen.stroke();
+        }
+        pen.fillStyle = "#f7bd16";
+        pen.strokeStyle = "#1f2b33";
+        pen.lineWidth = 2;
+        pen.fillRect(at.x - r, at.y - r, 2 * r, 2 * r);
+        pen.strokeRect(at.x - r, at.y - r, 2 * r, 2 * r);
+      };
+      for (const site of sites.shovels) {
+        const stop = playback.stops.get(site.place);
+        const swing = stop ? diggingAt(stop, clock.time, playback.timing).swing : 0;
+        const [from, to] = [site.pile, site.truck].map(([x, y]) => Math.atan2(y - site.y, x - site.x)) as [number, number];
+        const angle = from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * swing;
+        square(site.x, site.y, 3.5, [Math.cos(angle), Math.sin(angle)]);
+      }
+      for (const site of sites.drills) square(site.x, site.y, 3);
+      for (const site of sites.dozers) {
+        const { along } = dozerAt(clock.time);
+        square(site.x + site.east * along, site.y + site.north * along, 2.5);
+      }
+      for (const [truck, kmh] of [[playback.trucks[0], WATER_KMH], [playback.trucks.at(-1), GRADER_KMH]] as const) {
+        const at = truck && patrolAt(truck.loaded, truck.empty, clock.time, kmh);
+        if (at) square(at.x, at.y, 3);
+      }
+    }
     const order = states.map((_, i) => i).filter((i) => i !== picked);
     if (followed) order.push(picked); // on top
     for (const i of order) {

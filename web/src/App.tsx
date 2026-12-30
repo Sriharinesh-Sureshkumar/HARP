@@ -13,6 +13,7 @@ import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
 import { buildPlayback, Clock, colourOf, lookOf, type FleetShow, type Look, type Looks } from "./playback";
+import { planSites } from "./sites";
 import { Player, TruckCard, TruckList } from "./Player";
 import type { GroundLook } from "./groundview";
 import { widthOf } from "./width";
@@ -95,6 +96,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [looks, setLooks] = useState<Looks>(() => readLooks(original.name));
   const [followed, setFollowed] = useState<string | null>(null); // a truck's id
   const [showNames, setShowNames] = useState(false);
+  const [machines, setMachines] = useState(true);
   const [selection, setSelection] = useState<Selection>(null);
   const [in3D, setIn3D] = useState(false);
   const [realRoads, setRealRoads] = useState(false);
@@ -232,18 +234,21 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const routes = useMemo(() => shift?.result.routes.map(({ loaded, empty }, i) => ({
     lines: [loaded.points, empty.points], colour: colourOf(shift.result.hauls[i]!.shovel, shovels(mine)),
   })) ?? [], [shift]);
+  // The same sites are kept while their places stay the same, because the ground has to be levelled again for new ones.
+  const planned = useMemo(() => (playback ? planSites(mine, playback) : null), [playback]);
+  const sites = useMemo(() => planned, [JSON.stringify(planned)]);
   const fleet = useMemo((): FleetShow | null => {
     if (!playback) return null;
     const worn = playback.trucks.map((truck) => lookOf(truck, looks, playback.hauls, shovels(mine)));
     return {
-      playback, clock, routes, showNames, names: worn.map((look) => look.name), colours: worn.map((look) => look.colour),
+      playback, clock, routes, showNames, sites: machines ? sites : null, names: worn.map((look) => look.name), colours: worn.map((look) => look.colour),
       picked: playback.trucks.findIndex((truck) => truck.id === followed),
       onPick: (truck) => {
         setSelection(null);
         setFollowed(playback.trucks[truck]?.id ?? null);
       },
     };
-  }, [playback, routes, looks, followed, showNames]);
+  }, [playback, routes, looks, followed, showNames, sites, machines]);
   const wear = (next: Looks) => {
     setLooks(next);
     keepLooks(original.name, next);
@@ -393,10 +398,10 @@ function Planner({ original, opened, onOpen, onBingham }: {
               onPlace={(id) => setSelection({ kind: "place", id })} />
           </Suspense>
         )}
-        {fleet && <Player show={fleet} onShowNames={setShowNames} />}
+        {fleet && <Player show={fleet} onShowNames={setShowNames} machines={machines} onMachines={setMachines} />}
         {fleet && fleet.picked >= 0 && !selection && <TruckCard show={fleet} onLook={changeLook} />}
         {in3D && editing && <p className="view-hint">To draw or change roads, switch back to the map.</p>}
-        <Legend mine={mine} plan={shownPlan} fleet={shift && routes.map(({ colour }, i) => [shift.result.hauls[i]!.shovel, colour])} heights={!(in3D && realRoads)} />
+        <Legend machines={!in3D && Boolean(fleet?.sites)} mine={mine} plan={shownPlan} fleet={shift && routes.map(({ colour }, i) => [shift.result.hauls[i]!.shovel, colour])} heights={!(in3D && realRoads)} />
         {selection && !editing && (
           <Details selection={selection} mine={mine} closed={closed} onToggleRoad={toggleRoad}
             onStart={showTrip(setStart)} onEnd={showTrip(setEnd)} onDismiss={() => setSelection(null)} />
@@ -529,13 +534,14 @@ function Details({ selection, mine, closed, onToggleRoad, onStart, onEnd, onDism
   );
 }
 
-function Legend({ mine, plan, fleet, heights }: { mine: MineMap; plan: Plan | null; fleet: string[][] | null; heights: boolean }) {
+function Legend({ mine, plan, fleet, machines, heights }: { mine: MineMap; machines: boolean; plan: Plan | null; fleet: string[][] | null; heights: boolean }) {
   const [low, high] = useMemo(() => heightRange(mine.roads), [mine]);
   return (
     <div className="legend">
       {plan && <p><i className="key key-fastest" />{plan.same_route ? "Shortest and fastest" : "Fastest"}</p>}
       {plan && !plan.same_route && <p><i className="key key-shortest" />Shortest</p>}
       {fleet?.map(([shovel, colour]) => <p key={shovel}><i className="key" style={{ borderColor: colour }} />{placeName(shovel!)}</p>)}
+      {machines && <p><i className="key-machine" />Working machine</p>}
       <p><i className="key key-closed" />Closed by you</p>
       <p><i className="key key-blocked" />Not for trucks</p>
       {mine.roads.some((r) => r.one_way) && <p><i className="key-one-way" />One way</p>}

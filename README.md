@@ -22,12 +22,12 @@ After the setup in [Development](#development):
 ```
 
 ```
-Load: 87.1 t in 4 passes
+Load: 83.5 t in 5 passes
 
 shovel_east to waste_dump_north_east, loaded
-  Shortest   15.49 km    49.1 min    158 L (140 to 176)
-  Fastest    15.73 km    48.5 min    156 L (138 to 174)
-  Fastest compared with shortest: +245 m, -35 s (-1.2%), -1.6 L
+  Shortest   15.49 km    48.0 min    154 L (136 to 172)
+  Fastest    15.73 km    47.5 min    152 L (135 to 170)
+  Fastest compared with shortest: +245 m, -32 s (-1.1%), -1.5 L
 ```
 
 These are model results for a Cat 777 on Bingham Canyon's mapped roads. The shovel
@@ -42,13 +42,13 @@ Useful options: `--driving ultra-safe`, `--close ROAD`, `--speed-limit KMH`,
 and the loading time. The payload changes how fast the truck climbs and how much fuel it burns.
 
 ```powershell
-.venv\Scripts\harp load --fill 67.5
+.venv\Scripts\harp load --fill 81
 ```
 
 You can set the rock's density and swell, the bucket's size and fill, the passes, and every loading
 and dumping time, here, in `harp route` and on the website. The starting values are examples, not
-Bingham Canyon's: crushed stone, a Cat 992 loader with an assumed bucket, and times measured on a
-bigger truck, the Cat 785. Sources are in `harp/data/loading.json`.
+Bingham Canyon's: crushed stone, a Cat 6020 hydraulic shovel, and times measured on a bigger truck,
+the Cat 785. Sources are in `harp/data/loading.json`.
 
 ### Simulate a shift
 
@@ -65,6 +65,9 @@ adding more stops helping. On the website, choose **A shift**.
 The website also plays the shift on the flat map and in 3D, at up to 300 times real speed. Click a truck
 to follow it and see its speed and load. Each truck can have its own name and colour, kept in your
 browser. The space between queued trucks is only for drawing.
+
+In 3D a shovel fills each truck, one bucket for each pass of the simulation. Drills, dozers, a grader and
+a water truck also work around the mine. They are only for show, change no result, and can be switched off.
 
 It is simplified: trucks do not hold each other up on the road, every load takes the same time, and
 nothing breaks down in the middle of a shift.

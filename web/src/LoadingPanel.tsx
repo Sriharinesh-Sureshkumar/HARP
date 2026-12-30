@@ -20,13 +20,13 @@ export function LoadingPanel({ text, wholeTime, onText, onWholeTime }: {
   return (
     <Section title="Rock and loading"
       assumed={[
-        (blank("solid_density") || blank("swell_percent")) && "the rock type", blank("bucket_m3") && "the bucket size",
+        (blank("solid_density") || blank("swell_percent")) && "the rock type", blank("fill_percent") && "how full each bucket is",
         !wholeTime && blank("pass_seconds") && "the time for each pass",
       ]}
       info={<>
-        <p>The rock is crushed stone from a Caterpillar table. The loader is a {LOADER}, which Caterpillar matches to this truck.</p>
+        <p>The rock is crushed stone from a Caterpillar table. The shovel is a {LOADER}. Caterpillar says it fills this truck in 4 to 5 passes. It is not Bingham Canyon’s real shovel.</p>
         <p>The times to get in place and dump were measured on a Cat 785, a bigger truck.</p>
-        <p>Swell is how much bigger rock gets when it is blasted. Bucket fill is how full each bucket is.</p>
+        <p>Swell is how much bigger rock gets when it is blasted. Bucket fill is how full each bucket is: 81 to 93% for mining shovels, in a TU Delft thesis.</p>
       </>}>
       <div className="fields rock">
         <fieldset className="choices">

@@ -6,6 +6,7 @@ import { heightColour, heightRange, placeName } from "./format";
 
 interface Props {
   mine: MineMap;
+  own: boolean; // the user's map, not Bingham Canyon
   plan: Plan | null;
   closed: string[];
   start: string;
@@ -18,7 +19,7 @@ interface Props {
 // Leaflet wants (up, right). The mine map stores (x east, y north).
 const spots = (points: Point[]): L.LatLngTuple[] => points.map((p) => [p[1]!, p[0]!]);
 
-export function MineMapView({ mine, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
+export function MineMapView({ mine, own, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   // Leaflet keeps the first click handlers it is given, so they read the newest ones from here.
@@ -27,13 +28,10 @@ export function MineMapView({ mine, plan, closed, start, end, selectedRoad, onRo
 
   useEffect(() => {
     // CRS.Simple is Leaflet's flat mode: one unit is one metre of the mine, not a degree.
-    const made = L.map(box.current!, { crs: L.CRS.Simple, minZoom: -5, maxZoom: 3, zoomSnap: 0.25, zoomControl: false });
+    const made = L.map(box.current!, { crs: L.CRS.Simple, minZoom: -9, maxZoom: 3, zoomSnap: 0.25, zoomControl: false });
     L.control.zoom({ position: "topright" }).addTo(made);
     L.control.scale({ imperial: false, position: "bottomright" }).addTo(made);
     made.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-    made.attributionControl.addAttribution(
-      'Roads &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Heights: USGS 3DEP',
-    );
     // Routes sit above roads, and clicks pass through them to the road below.
     made.createPane("routes").style.zIndex = "450";
     made.getPane("routes")!.style.pointerEvents = "none";
@@ -46,6 +44,14 @@ export function MineMapView({ mine, plan, closed, start, end, selectedRoad, onRo
       map.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (own) return; // that map's own credit is shown in the panel
+    const credit =
+      'Roads &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Heights: USGS 3DEP';
+    const control = map.current!.attributionControl.addAttribution(credit);
+    return () => void control.removeAttribution(credit);
+  }, [own]);
 
   // Show the whole mine once, when it arrives.
   useEffect(() => {

@@ -37,8 +37,9 @@ Useful options: `--driving ultra-safe`, `--close ROAD`, `--speed-limit KMH`,
 ## Use your own map
 
 HARP reads maps from a spreadsheet (CSV) or its own JSON format, and explains what
-is wrong with a map it cannot use. To plan on your map, add `--map roads.csv places.csv`
-after the start and end. See [examples/README.md](examples/README.md).
+is wrong with a map it cannot use. On the website, choose "Open your own map" and pick
+your roads and places files together. In the terminal, add `--map roads.csv places.csv`
+after the start and end of `harp route`. See [examples/README.md](examples/README.md).
 
 ## Development
 

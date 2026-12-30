@@ -56,6 +56,7 @@ class Network:
     places: dict  # id -> Place
     speed_limit_kmh: float = SPEED_LIMIT_KMH  # for roads without their own limit
     traction: float = TRACTION  # tyre grip, 0 to 1
+    licence: str = ""  # who to credit for the map data
     rolling_percent: dict = field(default_factory=lambda: dict(ROLLING_PERCENT))  # for each surface
 
     def reachable(self, start, ignore_one_way=False, ignore_blocked=False):

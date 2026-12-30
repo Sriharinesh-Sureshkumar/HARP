@@ -1,6 +1,7 @@
 """The API, called the way the website will call it."""
 
 import copy
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -139,3 +140,72 @@ def test_only_the_website_may_call_from_a_browser():
         return client.get("/api/health", headers={"Origin": site}).headers.get("access-control-allow-origin")
     assert allowed("http://localhost:5173") == "http://localhost:5173"
     assert allowed("https://example.com") is None
+
+
+# ---------- opening a user's own map ----------
+
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+def map_file(path, name=None):
+    return {"name": name or path.name, "text": path.read_text(encoding="utf-8")}
+
+
+ROADS, PLACES = map_file(EXAMPLES / "small_mine_roads.csv"), map_file(EXAMPLES / "small_mine_places.csv")
+
+
+def open_files(*files):
+    return client.post("/api/open", json={"files": list(files)})
+
+
+@pytest.mark.parametrize("files", [(ROADS, PLACES), (PLACES, ROADS)])
+def test_an_opened_spreadsheet_plans_the_same_as_the_harp_command(files, capsys):
+    opened = open_files(*files).json()
+    assert opened["warnings"] == [] and opened["map"]["name"] == "small_mine_roads"
+    plan = client.post("/api/plan", json={"start": "shovel 1", "end": "crusher", "map": opened["map"]}).json()
+    harp_command(["route", "shovel 1", "crusher", "--map", str(EXAMPLES / ROADS["name"]), str(EXAMPLES / PLACES["name"])])
+    printed = capsys.readouterr().out
+    for name in ("shortest", "fastest"):
+        assert f"{plan[name]['metres'] / 1000:6.2f} km  {plan[name]['seconds'] / 60:6.1f} min" in printed
+
+
+def test_opening_the_bingham_file_changes_nothing():
+    bingham = Path(api.main.__file__).resolve().parent.parent / "harp" / "data" / "bingham.json"
+    opened = open_files(map_file(bingham)).json()
+    assert "OpenStreetMap" in opened["map"]["licence"]
+    assert client.post("/api/plan", json={**TRIP, "map": opened["map"]}).json() == client.post("/api/plan", json=TRIP).json()
+
+
+def test_roads_without_places_open_with_a_warning():
+    opened = open_files(ROADS).json()
+    assert opened["map"]["places"] == [] and "at least one shovel" in opened["warnings"][0]
+
+
+def csv_file(text, name="roads.csv"):
+    return {"name": name, "text": text}
+
+
+@pytest.mark.parametrize("files, message", [
+    ([PLACES], "No roads file"),
+    ([ROADS, ROADS], "Both files are roads files"),
+    ([ROADS, PLACES, PLACES], "Choose one .json map"),
+    ([ROADS, csv_file("{}", "map.json")], "Choose one .json map"),
+    ([csv_file("x", "mine.dxf")], "not a .json or .csv"),
+    ([csv_file("")], "No roads file"),
+    ([csv_file("road,x,y\nr,0,0")], "missing the column: height"),
+    ([csv_file("road,x,y,height\nr,0,zero,0\nr,9,0,0")], "roads.csv line 2"),
+    ([csv_file("road,x,y,height\nr,-112.15,40.52,0\nr,-112.16,40.53,0")], "not degrees"),
+    ([csv_file("road,x,y,height\n" + "r" * 200_000 + ",0,0,0")], "cannot be read"),
+    ([csv_file("r" * 200_000)], "No roads file"),
+    ([csv_file("{broken", "map.json")], "not valid JSON"),
+    ([csv_file("[" * 100_000, "map.json")], "map.json"),
+    ([csv_file("[]", "map.json")], "needs 'junctions' and 'roads'"),
+    ([], "files"),
+])
+def test_files_that_cannot_be_opened_are_explained(files, message):
+    assert message in problems(open_files(*files))
+
+
+def test_an_opened_spreadsheet_has_the_same_size_limit():
+    rows = "\n".join(f"r,{i},0,0" for i in range(api.main.MAX_POINTS + 1))
+    assert "points" in problems(open_files(csv_file("road,x,y,height\n" + rows)), 413)

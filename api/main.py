@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import harp
 from harp.checker import check
 from harp.compare import PlanError, compare, find_place, prepare, usual_load
-from harp.loader import load_bingham, read_harp
+from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.network import MapError
 from harp.truck import load_truck
 
@@ -64,6 +64,15 @@ class PlanRequest(Limits):
 
 class CheckRequest(Limits):
     map: dict
+
+
+class MapFile(Limits):
+    name: str = Field(max_length=300)
+    text: str
+
+
+class OpenRequest(Limits):
+    files: list[MapFile] = Field(min_length=1, max_length=10)
 
 
 class BodyLimit:
@@ -157,6 +166,15 @@ def check_map(request: CheckRequest):
             "warnings": warnings[:MAX_PROBLEMS], "more_warnings": max(0, len(warnings) - MAX_PROBLEMS)}
 
 
+@app.post("/api/open")
+def open_map(request: OpenRequest):
+    """Turn map files (.json or .csv) into a HARP map, with warnings. Nothing is stored."""
+    network = small_enough(read_files([(file.name, file.text) for file in request.files]))
+    warnings = check(network)
+    return {"map": to_harp(network), "warnings": warnings[:MAX_PROBLEMS],
+            "more_warnings": max(0, len(warnings) - MAX_PROBLEMS)}
+
+
 @app.post("/api/plan")
 def plan(request: PlanRequest):
     """The shortest and the fastest route between two places."""
@@ -202,10 +220,17 @@ def bingham_trip(load, driving, speed_limit_kmh, max_grade_percent, closed):
 def read_map(data):
     roads = data.get("roads")
     if isinstance(roads, list):
-        points = sum(len(r["points"]) for r in roads if isinstance(r, dict) and isinstance(r.get("points"), list))
-        if points > MAX_POINTS:
-            raise Failure(413, f"The map has {points:,} points. The limit is {MAX_POINTS:,}.")
-    network = read_harp(data)
+        limit_points(sum(len(r["points"]) for r in roads if isinstance(r, dict) and isinstance(r.get("points"), list)))
+    return small_enough(read_harp(data))
+
+
+def limit_points(points):
+    if points > MAX_POINTS:
+        raise Failure(413, f"The map has {points:,} points. The limit is {MAX_POINTS:,}.")
+
+
+def small_enough(network):
+    limit_points(sum(len(road.points) for road in network.roads.values()))
     km = sum(road.length for road in network.roads.values()) / 1000
     if not km <= MAX_KM:
         raise Failure(413, f"The map has more than {MAX_KM} km of road. Check that x and y are in metres.")

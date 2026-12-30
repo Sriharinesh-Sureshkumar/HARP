@@ -2,7 +2,9 @@
 
 The files here describe a small **made-up** mine. Copy them and change the rows.
 
-Check a map before using it:
+On the website, choose "Open your own map" and pick both files together.
+
+Or check a map in the terminal:
 
 ```powershell
 .venv\Scripts\python -m harp.checker examples\small_mine_roads.csv examples\small_mine_places.csv

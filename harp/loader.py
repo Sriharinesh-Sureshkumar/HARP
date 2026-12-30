@@ -4,6 +4,7 @@ A file with mistakes is refused with a MapError that lists all of them.
 """
 
 import csv
+import io
 import json
 import math
 from importlib.resources import files
@@ -13,6 +14,8 @@ from harp.network import JOIN_M, ROLLING_PERCENT, SPEED_LIMIT_KMH, TRACTION, Map
 
 PLACE_KINDS = ("shovel", "crusher", "dump", "parking", "other")
 MAX_HEIGHT_GAP_M = 1.0  # roads that meet may differ in height by this much
+
+BYTE_MARK = "\ufeff"  # an invisible mark Excel puts at the start of a file
 
 DATA = files("harp").joinpath("data")
 SURFACES = set(ROLLING_PERCENT)
@@ -27,15 +30,52 @@ def load_map(path, places=None):
     path = Path(path)
     kind = path.suffix.lower()
     if kind == ".csv":
-        return read_csv(path, places)
+        return read_csv(read_text(path), read_text(places) if places else None)
     if kind != ".json":
         raise MapError([f"'{path.name}' is not a .json or .csv file."])
     if places:
         raise MapError(["A .json map already holds its places. A places file only goes with a .csv map."])
+    return read_json(*read_text(path))
+
+
+def read_text(path):
+    """The file's name and its text."""
+    path = Path(path)
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        return path.name, path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise MapError([f"'{path.name}' is not saved as UTF-8. In Excel, save it as 'CSV UTF-8'."]) from None
+
+
+def read_files(files):
+    """Load a map from (name, text) pairs: one .json, or a roads .csv with or without a places .csv.
+
+    The two .csv files may come in either order. Only the roads file has a 'road' column.
+    """
+    kinds = [Path(name).suffix.lower() for name, _ in files]
+    wrong = [f"'{name}' is not a .json or .csv file." for (name, _), kind in zip(files, kinds) if kind not in (".json", ".csv")]
+    if wrong:
+        raise MapError(wrong)
+    if kinds == [".json"]:
+        return read_json(*files[0])
+    if kinds not in ([".csv"], [".csv", ".csv"]):
+        raise MapError(["Choose one .json map, or a roads .csv file with its places .csv file."])
+    roads = [file for file in files if "road" in column_names(file[1])]
+    if not roads:
+        raise MapError(["No roads file was chosen. It is the .csv file with a 'road' column."])
+    if len(roads) == 2:
+        raise MapError(["Both files are roads files. Choose one roads file and one places file."])
+    places = [file for file in files if file is not roads[0]]
+    return read_csv(roads[0], places[0] if places else None)
+
+
+def read_json(name, text):
+    try:
+        data = json.loads(text.removeprefix(BYTE_MARK))
     except ValueError as error:
-        raise MapError([f"'{path.name}' is not valid JSON: {error}"]) from None
+        raise MapError([f"'{name}' is not valid JSON: {error}"]) from None
+    except RecursionError:
+        raise MapError([f"'{name}' is not a HARP map."]) from None
     return read_harp(data)
 
 
@@ -138,36 +178,63 @@ def read_harp(data):
         check_units([p for r in roads.values() for p in r.points], problems)
     if problems:
         raise MapError(problems)
-    return Network(str(data.get("name", "Unnamed map")), junctions, roads, places, speed_limit, traction)
+    return Network(str(data.get("name", "Unnamed map")), junctions, roads, places, speed_limit, traction,
+                   str(data.get("licence") or ""))
+
+
+def to_harp(network):
+    """The reverse of read_harp: the network as plain data, ready to save as a HARP file."""
+    return {
+        "name": network.name,
+        "licence": network.licence,
+        "speed_limit_kmh": network.speed_limit_kmh,
+        "traction": network.traction,
+        "point_columns": ["x", "y", "height"],
+        "junctions": {id: dict(zip(("x", "y", "height"), point)) for id, point in network.junctions.items()},
+        "roads": [{"id": r.id, "name": None if r.name is None else str(r.name), "from": r.start, "to": r.end,
+                   "one_way": r.one_way, "surface": r.surface, "blocked": str(r.blocked) if r.blocked else None,
+                   "speed_limit_kmh": r.speed_limit_kmh, "points": [list(p) for p in r.points]}
+                  for r in network.roads.values()],
+        "places": [{"id": p.id, "kind": p.kind, "junction": p.junction, "note": str(p.note or "")}
+                   for p in network.places.values()],
+    }
 
 
 # ---------- CSV files ----------
 
-def read_rows(path, needed):
-    path = Path(path)
-    # utf-8-sig also accepts the invisible mark Excel puts at the start of a file.
+def column_names(text):
+    """The column names in the first line."""
     try:
-        with open(path, newline="", encoding="utf-8-sig") as file:
-            reader = csv.DictReader(file)
-            names = [(n or "").strip().lower() for n in reader.fieldnames or []]
-            missing = [n for n in needed if n not in names]
-            if missing:
-                raise MapError([f"'{path.name}' is missing the column: {', '.join(missing)}."])
-            reader.fieldnames = names
-            rows = []
-            for row in reader:
-                clean = {k: (v or "").strip() for k, v in row.items() if isinstance(k, str) and not isinstance(v, list)}
-                if any(clean.values()):
-                    rows.append((f"{path.name} line {reader.line_num}", clean))
-            return rows
-    except UnicodeDecodeError:
-        raise MapError([f"'{path.name}' is not saved as UTF-8. In Excel, save it as 'CSV UTF-8'."]) from None
+        first = next(csv.reader(io.StringIO(text.removeprefix(BYTE_MARK), newline="")), [])
+    except csv.Error:
+        return []
+    return [name.strip().lower() for name in first]
 
 
-def read_csv(roads_path, places_path=None):
-    """One row per road point. Roads join wherever they share a point."""
+def read_rows(file, needed):
+    file_name, text = file
+    try:
+        names = column_names(text)
+        missing = [n for n in needed if n not in names]
+        if missing:
+            raise MapError([f"'{file_name}' is missing the column: {', '.join(missing)}."])
+        reader = csv.DictReader(io.StringIO(text.removeprefix(BYTE_MARK), newline=""))
+        reader.fieldnames  # reads the first line, so it is not taken as a row
+        reader.fieldnames = names
+        rows = []
+        for row in reader:
+            clean = {k: (v or "").strip() for k, v in row.items() if isinstance(k, str) and not isinstance(v, list)}
+            if any(clean.values()):
+                rows.append((f"{file_name} line {reader.line_num}", clean))
+        return rows
+    except csv.Error as error:
+        raise MapError([f"'{file_name}' cannot be read as a .csv file: {error}."]) from None
+
+
+def read_csv(roads_file, places_file=None):
+    """One row per road point. Roads join wherever they share a point. Each file is a (name, text) pair."""
     problems, drawn, every_point = [], {}, []
-    for where, row in read_rows(roads_path, ("road", "x", "y", "height")):
+    for where, row in read_rows(roads_file, ("road", "x", "y", "height")):
         point = tuple(number(row[k]) for k in ("x", "y", "height"))
         if not row["road"]:
             problems.append(f"{where}: the road name is empty.")
@@ -205,8 +272,8 @@ def read_csv(roads_path, places_path=None):
     if problems:
         raise MapError(problems)
 
-    network = join_roads(Path(roads_path).stem, drawn)
-    for where, row in read_rows(places_path, ("place", "kind", "x", "y")) if places_path else []:
+    network = join_roads(Path(roads_file[0]).stem, drawn)
+    for where, row in read_rows(places_file, ("place", "kind", "x", "y")) if places_file else []:
         x, y, kind = number(row["x"]), number(row["y"]), row["kind"].lower()
         if not row["place"] or x is None or y is None:
             problems.append(f"{where}: a place needs a name and numbers for x and y.")

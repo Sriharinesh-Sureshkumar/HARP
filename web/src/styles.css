@@ -28,7 +28,7 @@ button, input, select { font: inherit; color: inherit; }
 /* Without this, a short window squashes the sections into each other. */
 .panel > * { flex-shrink: 0; }
 header h1, .waiting h1 { font-size: 2.6rem; line-height: 1; font-weight: 700; font-stretch: 75%; }
-header p { color: var(--soft-ink); margin-top: 0.3rem; }
+header p { overflow-wrap: anywhere; color: var(--soft-ink); margin-top: 0.3rem; }
 
 .trip, .limit, .close-road { display: grid; gap: 0.7rem; }
 label { display: grid; gap: 0.2rem; }
@@ -43,6 +43,14 @@ input[aria-invalid="true"] { border-color: var(--red); }
 .main-button:hover { background: #34454f; }
 .main-button:disabled { background: #c3cdce; color: #46555c; cursor: not-allowed; }
 .quiet-button { justify-self: start; background: none; border: 0; padding: 0.2rem 0; text-decoration: underline; text-underline-offset: 0.2em; }
+
+.open-map { display: grid; gap: 0.6rem; justify-items: start; }
+.open-map details p { margin-top: 0.5rem; }
+.open-map ul { padding-left: 1.1rem; }
+.open-map li { overflow-wrap: anywhere; }
+.open-map .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; }
+.warnings { padding-left: 0.9rem; border-left: 7px solid #8ea0a5; }
+.file-input { display: none; }
 
 .driving { border: 0; display: grid; grid-template-columns: 1fr 1fr; }
 .driving legend { padding: 0; margin-bottom: 0.2rem; }

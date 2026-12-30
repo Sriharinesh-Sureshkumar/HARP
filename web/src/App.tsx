@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { getMapWhenAwake, getPlan, Problem, type MineMap, type Plan, type RouteResult, type TripSettings } from "./api";
-import { compareRoutes, distance, duration, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
+import { getMapWhenAwake, getPlan, Problem, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings } from "./api";
+import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
 import { MineMapView } from "./MineMapView";
+import { OpenMap } from "./OpenMap";
 
 const PLAN_DELAY_MS = 300; // waits for quick changes to finish before asking
 
@@ -10,6 +11,7 @@ type Selection = { kind: "road" | "place"; id: string } | null;
 
 export function App() {
   const [mine, setMine] = useState<MineMap | null>(null);
+  const [own, setOwn] = useState<{ opened: OpenedMap; number: number } | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -22,7 +24,16 @@ export function App() {
     return () => stop.abort();
   }, [attempt]);
 
-  if (mine) return <Planner mine={mine} />;
+  if (mine)
+    return (
+      <Planner
+        key={own?.number ?? 0} // a new map starts with a clean page
+        mine={own?.opened.map ?? mine}
+        opened={own?.opened ?? null}
+        onOpen={(opened) => setOwn((last) => ({ opened, number: (last?.number ?? 0) + 1 }))}
+        onBingham={() => setOwn(null)}
+      />
+    );
   return (
     <main className="waiting">
       <h1>HARP</h1>
@@ -38,9 +49,12 @@ export function App() {
   );
 }
 
-function Planner({ mine }: { mine: MineMap }) {
-  const [start, setStart] = useState(() => (mine.places.find((p) => p.kind === "shovel") ?? mine.places[0])?.id ?? "");
-  const [end, setEnd] = useState(() => (mine.places.find((p) => p.kind === "dump") ?? mine.places[1])?.id ?? "");
+function Planner({ mine, opened, onOpen, onBingham }: {
+  mine: MineMap; opened: OpenedMap | null; onOpen: (opened: OpenedMap) => void; onBingham: () => void;
+}) {
+  const own = opened !== null;
+  const [start, setStart] = useState(() => firstTrip(mine.places).start);
+  const [end, setEnd] = useState(() => firstTrip(mine.places).end);
   const [driving, setDriving] = useState<TripSettings["driving"]>("safe");
   const [speedText, setSpeedText] = useState("");
   const [gradeText, setGradeText] = useState("");
@@ -56,7 +70,8 @@ function Planner({ mine }: { mine: MineMap }) {
 
   // Things to fix on this page before asking the server.
   const fixFirst =
-    start === end ? "Choose a different start and finish."
+    mine.places.length < 2 ? "This map needs at least two places, such as a shovel and a crusher, to plan a trip."
+    : start === end ? "Choose a different start and finish."
     : speed === undefined || grade === undefined ? "Correct the limit above to plan the route."
     : null;
 
@@ -70,7 +85,8 @@ function Planner({ mine }: { mine: MineMap }) {
     const stop = new AbortController();
     setBusy(true);
     const timer = setTimeout(() => {
-      getPlan({ start, end, driving, speed_limit_kmh: speed, max_grade_percent: grade, closed }, stop.signal)
+      const map = own ? mine : undefined;
+      getPlan({ start, end, driving, speed_limit_kmh: speed, max_grade_percent: grade, closed, map }, stop.signal)
         .then((result) => {
           setPlan(result);
           setProblem(null);
@@ -86,7 +102,7 @@ function Planner({ mine }: { mine: MineMap }) {
       clearTimeout(timer);
       stop.abort();
     };
-  }, [mine, start, end, driving, speed, grade, closed, attempt]);
+  }, [mine, own, start, end, driving, speed, grade, closed, attempt]);
 
   const toggleRoad = (id: string) =>
     setClosed((now) => (now.includes(id) ? now.filter((other) => other !== id) : [...now, id]));
@@ -101,8 +117,10 @@ function Planner({ mine }: { mine: MineMap }) {
       <section className="panel" aria-label="Trip">
         <header>
           <h1>HARP</h1>
-          <p>Haul truck routes on Bingham Canyon’s mapped roads</p>
+          <p>{own ? `Haul truck routes on ${placeName(mine.name)}` : "Haul truck routes on Bingham Canyon’s mapped roads"}</p>
         </header>
+
+        <OpenMap opened={opened} onOpen={onOpen} onBingham={onBingham} />
 
         <div className="trip">
           <label>
@@ -128,7 +146,7 @@ function Planner({ mine }: { mine: MineMap }) {
 
         <details>
           <summary>Speed and slope limits</summary>
-          <LimitBox label="Site speed limit" unit="km/h" normal="50" text={speedText} onText={setSpeedText}
+          <LimitBox label="Site speed limit" unit="km/h" normal={String(mine.speed_limit_kmh ?? 50)} text={speedText} onText={setSpeedText}
             error={speed === undefined ? "Enter a speed from 1 to 100." : null} />
           <LimitBox label="Steepest slope" unit="%" normal="12" text={gradeText} onText={setGradeText}
             error={grade === undefined ? "Enter a slope from 1 to 30." : null} />
@@ -163,13 +181,15 @@ function Planner({ mine }: { mine: MineMap }) {
         <CloseRoad mine={mine} closed={closed} onClose={toggleRoad} />
 
         <p className="note">
-          Prototype. Do not use for real operating or safety decisions. Shovel positions are assumed, slopes
-          are smoothed to 12% at most, and fuel is a rough estimate.
+          Prototype. Do not use for real operating or safety decisions. {own
+            ? "Fuel is a rough estimate."
+            : "Shovel positions are assumed, slopes are smoothed to 12% at most, and fuel is a rough estimate."}
+          {own && mine.licence && ` Map data: ${mine.licence}`}
         </p>
       </section>
 
       <div className="map-area">
-        <MineMapView mine={mine} plan={plan} closed={closed} start={start} end={end}
+        <MineMapView mine={mine} own={own} plan={plan} closed={closed} start={start} end={end}
           selectedRoad={selection?.kind === "road" ? selection.id : null}
           onRoad={(id) => setSelection({ kind: "road", id })}
           onPlace={(id) => setSelection({ kind: "place", id })} />
@@ -246,7 +266,7 @@ function CloseRoad({ mine, closed, onClose }: { mine: MineMap; closed: string[];
     }}>
       <label>
         Close a road
-        <input value={text} placeholder="r147" onChange={(event) => setText(event.target.value)} />
+        <input value={text} placeholder={mine.roads.find((r) => !r.blocked)?.id} onChange={(event) => setText(event.target.value)} />
       </label>
       <button className="main-button" disabled={!known}>Close road</button>
       <p>Or click any road on the map.</p>
@@ -266,7 +286,7 @@ function Details({ selection, mine, closed, onToggleRoad, onStart, onEnd, onDism
     <aside className="details" aria-live="polite">
       {road && facts && (
         <>
-          <h2>{road.name ? `${road.name} (${road.id})` : `Road ${road.id}`}</h2>
+          <h2>{road.name && road.name !== road.id ? `${road.name} (${road.id})` : `Road ${road.id}`}</h2>
           <p>{distance(facts.metres)} long, steepest slope {facts.steepest.toFixed(1)}%{road.one_way && ", one way"}</p>
           {road.blocked ? (
             <p>Trucks cannot use this road: {road.blocked}.</p>

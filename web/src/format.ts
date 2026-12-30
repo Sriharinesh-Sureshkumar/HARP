@@ -1,4 +1,4 @@
-import type { Point, Road, RouteResult } from "./api";
+import type { Place, Point, Road, RouteResult } from "./api";
 
 /** "shovel_south_low" becomes "Shovel south low". */
 export function placeName(id: string): string {
@@ -9,6 +9,14 @@ export function placeName(id: string): string {
 /** The server writes place ids in quotes. Show them the way the page does. */
 export function readableNames(message: string, ids: string[]): string {
   return ids.reduce((text, id) => text.replaceAll(`'${id}'`, placeName(id)), message);
+}
+
+/** A first trip to show: a shovel to a dump or crusher, or else any two different places. */
+export function firstTrip(places: Place[]): { start: string; end: string } {
+  const start = places.find((p) => p.kind === "shovel") ?? places[0];
+  const others = places.filter((p) => p !== start);
+  const end = others.find((p) => p.kind === "dump") ?? others.find((p) => p.kind === "crusher") ?? others[0];
+  return { start: start?.id ?? "", end: end?.id ?? "" };
 }
 
 export function distance(metres: number): string {

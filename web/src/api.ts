@@ -15,7 +15,7 @@ export interface Road {
 
 export interface Place {
   id: string;
-  kind: "shovel" | "crusher" | "dump";
+  kind: "shovel" | "crusher" | "dump" | "parking" | "other";
   junction: string;
   certainty?: string;
   note?: string;
@@ -26,6 +26,19 @@ export interface MineMap {
   junctions: Record<string, { x: number; y: number; height: number }>;
   roads: Road[];
   places: Place[];
+  speed_limit_kmh?: number;
+  licence?: string;
+}
+
+export interface OpenedMap {
+  map: MineMap;
+  warnings: string[];
+  more_warnings: number;
+}
+
+export interface MapFile {
+  name: string;
+  text: string;
 }
 
 export interface RouteResult {
@@ -52,10 +65,18 @@ export interface TripSettings {
   speed_limit_kmh: number | null;
   max_grade_percent: number | null;
   closed: string[];
+  map?: MineMap; // left out for Bingham Canyon, which the server already has
 }
 
 /** The API answered, but could not do what was asked. */
-export class Problem extends Error {}
+export class Problem extends Error {
+  problems: string[];
+
+  constructor(problems: string[]) {
+    super(problems.join(" "));
+    this.problems = problems;
+  }
+}
 
 const BASE: string = import.meta.env.VITE_API_URL ?? "";
 
@@ -63,19 +84,24 @@ async function ask<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(BASE + path, init);
   const body = await response.json().catch(() => null);
   if (response.ok && body) return body as T;
-  if (body && Array.isArray(body.problems)) throw new Problem(body.problems.join(" "));
+  if (body && Array.isArray(body.problems)) throw new Problem(body.problems);
   throw new Error(`The server answered with an error (${response.status}).`);
 }
 
 export const getMap = (signal: AbortSignal) => ask<MineMap>("/api/map", { signal });
 
-export const getPlan = (settings: TripSettings, signal: AbortSignal) =>
-  ask<Plan>("/api/plan", {
+const send = <T>(path: string, body: unknown, signal?: AbortSignal) =>
+  ask<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(settings),
+    body: JSON.stringify(body),
     signal,
   });
+
+export const getPlan = (settings: TripSettings, signal: AbortSignal) => send<Plan>("/api/plan", settings, signal);
+
+/** The server reads the files, so the rules for a map live in one place. */
+export const openMap = (files: MapFile[]) => send<OpenedMap>("/api/open", { files });
 
 const RETRY_MS = 3000;
 const GIVE_UP_MS = 120_000;

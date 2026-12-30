@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from harp.checker import check, main
-from harp.loader import load_bingham, load_map, read_harp
+from harp.loader import load_bingham, load_map, read_harp, to_harp
 from harp.network import MapError
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -225,3 +225,10 @@ def test_checker_command(tmp_path, capsys):
     bad.write_text(json.dumps({"roads": []}), encoding="utf-8")
     assert main([str(bad)]) == 1
     assert main([str(tmp_path / "missing.json")]) == 1
+
+
+# ---------- saving a map as a HARP file ----------
+
+@pytest.mark.parametrize("network", [load_bingham(), load_map(ROADS_CSV, PLACES_CSV)], ids=["bingham", "example"])
+def test_a_map_written_out_and_read_back_is_the_same(network):
+    assert read_harp(json.loads(json.dumps(to_harp(network)))) == network

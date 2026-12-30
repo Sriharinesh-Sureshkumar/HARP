@@ -867,3 +867,46 @@ website) and `README.md`.
 
 **Commands and results:** `npm test`: 15 passed. `npm run build`: succeeded.
 `python -m pytest -q`: 225 passed, 1 expected failure (road 2).
+
+---
+
+## 2026-12-30: Task 15, open your own map on the website
+
+**Owner's decision:** open map files first. Drawing and editing roads comes after.
+
+**What was built**
+- An "Open your own map" button. It takes a roads and a places spreadsheet (.csv) together,
+  in either order, or one HARP map (.json).
+- A file with mistakes is refused with a list of what to fix and the line numbers. The map
+  already on screen stays.
+- A map that works but looks wrong, such as a very steep road, opens with a list to check.
+- Example files to download, and a button to go back to Bingham Canyon.
+- The map's own licence text is shown when it has one.
+
+**How it works, and why:** the website sends the file text to a new API call, `/api/open`.
+The server reads it with the same code as the `harp` command and sends back a HARP map.
+The other option was to read files in the browser. That would open them without the server,
+but the map rules would then exist twice, in Python and TypeScript, and could disagree.
+
+**Privacy:** the map is sent with each plan and is never stored. Reloading the page closes it.
+
+**Checks**
+- The example mine gives the same times and distances on the API as with the `harp` command.
+- A map written out and read back is identical, for Bingham and for the example.
+- Opening the Bingham file as a user's map gives the same plan as the built-in map.
+- In the browser, using a finished build: both file types, wrong files, missing places, names
+  containing HTML, large survey coordinates, closing a road, going back, and a phone screen.
+
+**Problem found and fixed:** a damaged .csv file could crash the map reader. It is now
+refused with a message.
+
+**Known limits**
+- Excel workbooks (.xlsx) are not read. The page says to save them as CSV UTF-8.
+- A HARP file's notes on how certain a place is are dropped when it is opened this way.
+- HARP still does not notice roads that cross without a shared point.
+
+**Files:** added `web/src/OpenMap.tsx`, `web/src/readFiles.ts` and its test. Changed
+`harp/loader.py`, `harp/network.py`, `api/main.py`, the website, tests and both README files.
+
+**Commands and results:** `python -m pytest -q`: 247 passed, 1 expected failure (road 2).
+`npm test`: 23 passed. `npm run build`: succeeded.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Road, RouteResult } from "./api";
-import { compareRoutes, distance, duration, HEIGHT_COLOURS, heightColour, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
+import type { Place, Road, RouteResult } from "./api";
+import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightColour, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
 
 const road = (points: number[][]): Road =>
   ({ id: "r", name: null, from: "a", to: "b", one_way: false, surface: "B", blocked: null, points });
@@ -52,4 +52,13 @@ describe("limit boxes", () => {
   it("treats blank as the normal limit", () => expect(readLimit("  ", 100)).toBeNull());
   it("accepts a number in range", () => expect(readLimit("35.5", 100)).toBe(35.5));
   it.each(["0", "-5", "abc", "101", "Infinity"])("refuses %s", (text) => expect(readLimit(text, 100)).toBeUndefined());
+});
+
+describe("the first trip shown", () => {
+  const place = (id: string, kind: Place["kind"]): Place => ({ id, kind, junction: "j" });
+  it("goes from a shovel to a dump", () =>
+    expect(firstTrip([place("c", "crusher"), place("s", "shovel"), place("d", "dump")])).toEqual({ start: "s", end: "d" }));
+  it("never starts and ends at the same place", () =>
+    expect(firstTrip([place("d", "dump"), place("p", "parking")])).toEqual({ start: "d", end: "p" }));
+  it("copes with no places", () => expect(firstTrip([])).toEqual({ start: "", end: "" }));
 });

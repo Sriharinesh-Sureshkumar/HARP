@@ -117,6 +117,20 @@ def test_fleet_sends_what_the_moving_trucks_need():
     assert first[2][2] - first[1][4] == pytest.approx(route["empty"]["points"][-1][4], abs=0.1)
 
 
+def test_a_blast_closes_the_ground_and_the_answer_says_what_it_cost():
+    from harp.loader import load_bingham
+    network = load_bingham()
+    x, y, _ = network.junctions[network.places["shovel_east"].junction]
+    data = client.post("/api/fleet", json={**FLEET, "blast": {"x": x, "y": y, "minute": 240}}).json()
+    blast = data["blast"]
+    assert (blast["clear_m"], blast["closes_seconds"], blast["opens_seconds"]) == (500, 210 * 60, 270 * 60)
+    assert blast["held_trucks"] > 0 and data["tonnes"] < blast["tonnes_without"]
+    assert blast["tonnes_without"] == client.post("/api/fleet", json=FLEET).json()["tonnes"]
+    assert any(go > leave for *_, leave, go in data["visits"])
+    refused = client.post("/api/fleet", json={**FLEET, "blast": {"x": x, "y": y, "minute": 10}})
+    assert refused.status_code == 422 and "at least 30 minutes" in refused.json()["problems"][0]
+
+
 def test_fleet_on_your_own_map_with_a_shorter_shift():
     request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL}
     full = client.post("/api/fleet", json=request).json()

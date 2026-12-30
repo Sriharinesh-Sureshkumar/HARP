@@ -103,3 +103,14 @@ def test_bad_numbers_are_refused(capsys, value):
 
 def test_check(capsys):
     assert run(capsys, "check", *SMALL[1:])[0] == 0
+
+
+def test_fleet_with_a_blast(capsys):
+    _, out, _ = run(capsys, "fleet", "--haul", "shovel 1", "crusher", 4, "--blast", "shovel 1", 240, "--blast-clear", 150, *SMALL)
+    assert "Blast at shovel 1, 240 min into the shift: closed for 60 min, 150 m around it" in out
+    assert "4 trucks waited for it" in out
+    # The same place, given as a spot on the map.
+    _, spot, _ = run(capsys, "fleet", "--haul", "shovel 1", "crusher", 4, "--blast", "0,0", 240, "--blast-clear", 150, *SMALL)
+    assert spot.replace("0,0", "shovel 1") == out.replace("0,0", "shovel 1")
+    code, _, err = run(capsys, "fleet", "--haul", "shovel 1", "crusher", 4, "--blast", "shovel 1", 240, *SMALL)
+    assert code and "nowhere safe to wait" in err

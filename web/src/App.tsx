@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { checkMap, getMapWhenAwake, getPlan, Problem, type FleetResult, type Load, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
 import { beginEditing, emptyMap, moveJunction, plainMap, setCorners, type Draft, type Editing } from "./edit";
-import { EMPTY, shovels, type FleetText } from "./fleet";
+import { EMPTY, shovels, SPOT, type FleetText } from "./fleet";
 import { FleetForm, FleetResults } from "./FleetPanel";
 import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
 import { readLoading, type LoadingText } from "./loading";
@@ -98,6 +98,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [showNames, setShowNames] = useState(false);
   const [machines, setMachines] = useState(true);
   const [dragline, setDragline] = useState(false);
+  const [picking, setPicking] = useState(false); // the next click on the map says where the blast is
   const [leaves, setLeaves] = useState<Leaves>("belt");
   const bingham = mine.ground === "bingham"; // also an edited copy of it
   const [selection, setSelection] = useState<Selection>(null);
@@ -297,13 +298,14 @@ function Planner({ original, opened, onOpen, onBingham }: {
           <legend>Simulate</legend>
           {[false, true].map((fleet) => (
             <label key={String(fleet)}>
-              <input type="radio" name="simulate" checked={several === fleet} onChange={() => setSeveral(fleet)} />
+              <input type="radio" name="simulate" checked={several === fleet} onChange={() => { setSeveral(fleet); setPicking(false); }} />
               <span>{fleet ? "A shift" : "One trip"}</span>
             </label>
           ))}
         </fieldset>
 
-        {several ? <FleetForm mine={mine} text={fleetText} onText={setFleetText} leaves={leaves} onLeaves={bingham ? null : setLeaves} /> : (
+        {several ? <FleetForm mine={mine} text={fleetText} onText={setFleetText} leaves={leaves}
+          picking={picking} onPicking={(on) => { setPicking(on); if (on) setIn3D(false); }} onLeaves={bingham ? null : setLeaves} /> : (
         <div className="trip">
           <label>
             Start
@@ -379,7 +381,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
           <legend className="hidden">View</legend>
           {[false, true].map((three) => (
             <label key={String(three)}>
-              <input type="radio" name="view" checked={in3D === three} onChange={() => setIn3D(three)} />
+              <input type="radio" name="view" checked={in3D === three} onChange={() => { setIn3D(three); setPicking(false); }} />
               <span>{three ? "3D" : "Map"}</span>
             </label>
           ))}
@@ -389,6 +391,10 @@ function Planner({ original, opened, onOpen, onBingham }: {
           onCorners={(road, corners) => change(setCorners(draft, road, corners))}
           onMoveJunction={(junction, x, y) => change(moveJunction(draft, junction, x, y))}
           selectedRoad={selectedRoad}
+          onSpot={picking ? (x, y) => {
+            setFleetText({ ...fleetText, blast: { ...fleetText.blast, on: true, place: SPOT, spot: [x, y] } });
+            setPicking(false);
+          } : null}
           onRoad={(id) => setSelection({ kind: "road", id })}
           onPlace={(id) => setSelection({ kind: "place", id })} />
         {in3D && (

@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { getFleet, Problem, type FleetResult, type HaulResult, type MineMap, type TripSettings } from "./api";
-import { dumps, haulOf, normalCrusher, readFleet, shovels, TRUCKS, type FleetText } from "./fleet";
+import { BLAST, blastPlace, dumps, haulOf, normalCrusher, readFleet, shovels, SPOT, TRUCKS, type BlastText, type FleetText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
 import type { Leaves } from "./sites";
@@ -10,8 +10,9 @@ const DELAY_MS = 300; // waits for quick changes to finish before asking
 const tonnes = (value: number) => `${Math.round(value).toLocaleString("en")} t`;
 
 /** Which trucks work where, and for how long. */
-export function FleetForm({ mine, text, onText, leaves, onLeaves }: {
+export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPicking }: {
   mine: MineMap; text: FleetText; onText: (text: FleetText) => void;
+  picking: boolean; onPicking: (on: boolean) => void; // the next click on the map says where the blast is
   leaves: Leaves; onLeaves: ((leaves: Leaves) => void) | null; // null on Bingham Canyon, which has a belt
 }) {
   const used = new Set(shovels(mine).map((shovel) => haulOf(text, mine, shovel).dump));
@@ -89,7 +90,49 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves }: {
           </Section>
         );
       })}
+      <BlastBoxes mine={mine} blast={text.blast} place={blastPlace(text, mine)} picking={picking} onPicking={onPicking}
+        onBlast={(change) => onText({ ...text, blast: { ...text.blast, ...change } })} box={box} />
     </div>
+  );
+}
+
+function BlastBoxes({ mine, blast, place, picking, onPicking, onBlast, box }: {
+  mine: MineMap; blast: BlastText; place: string; picking: boolean; onPicking: (on: boolean) => void;
+  onBlast: (change: Partial<BlastText>) => void;
+  box: (label: string, value: string, normal: string, onChange: (value: string) => void) => ReactNode;
+}) {
+  return (
+    <Section title="Planned blast"
+      assumed={[blast.on && !blast.before.trim() && "how early the area closes", blast.on && !blast.after.trim() && "how long until it opens"]}
+      info={<>
+        <p>The area closes before the blast and opens again after it has been checked. No truck is inside while it is closed.</p>
+        <p>A truck starts a drive only if it can stay clear. Until then it waits at the shovel or dump, beside the road.</p>
+        <p>{BLAST.clear} m is what India's mine safety regulator (DGMS) asks for, in its circular 2 of 2003. It was 300 m until flying rock killed someone about 412 m away.</p>
+        <p>A real shovel is moved back before a blast near it. HARP leaves it where it is and does not count that time.</p>
+        <p>Real blasts need their own design and their own clearance distance. Do not use this for one.</p>
+      </>}>
+      <label className="tick">
+        <input type="checkbox" checked={blast.on} onChange={(event) => { onBlast({ on: event.target.checked }); onPicking(false); }} />
+        Blast during this shift
+      </label>
+      {blast.on && <>
+        <label className="below-pair">
+          Where
+          <select value={place} onChange={(event) => onBlast({ place: event.target.value })}>
+            {mine.places.map(({ id }) => <option key={id} value={id}>{placeName(id)}</option>)}
+            {blast.spot && <option value={SPOT}>The spot you picked</option>}
+          </select>
+        </label>
+        <button className="quiet-button" onClick={() => onPicking(!picking)}>{picking ? "Cancel picking" : "Pick a spot on the map"}</button>
+        {picking && <p role="status">Click the map where the blast is.</p>}
+        <div className="pair shift">
+          {box("Blast after (min)", blast.minute, String(BLAST.minute), (minute) => onBlast({ minute }))}
+          {box("Keep clear (m)", blast.clear, String(BLAST.clear), (clear) => onBlast({ clear }))}
+          {box("Close before (min)", blast.before, String(BLAST.before), (before) => onBlast({ before }))}
+          {box("Open after (min)", blast.after, String(BLAST.after), (after) => onBlast({ after }))}
+        </div>
+      </>}
+    </Section>
   );
 }
 
@@ -164,6 +207,17 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
             </p>
           </div>
           {[...result.notes, ...result.loading.warnings].map((note) => <p key={note} className="warnings">{readable(note)}</p>)}
+          {result.blast && (
+            <div className="load-facts">
+              <h2>Planned blast</h2>
+              <dl>
+                <div><dt>Moved without it</dt><dd>{tonnes(result.blast.tonnes_without)}</dd></div>
+                <div><dt>Lost to it</dt><dd>{tonnes(result.blast.tonnes_without - result.tonnes)}</dd></div>
+                <div><dt>Trucks that waited</dt><dd>{result.blast.held_trucks}</dd></div>
+                <div><dt>Their waiting, added up</dt><dd>{(result.blast.held_seconds / 3600).toFixed(1)} h</dd></div>
+              </dl>
+            </div>
+          )}
           {Object.entries(result.crushers).map(([id, crusher]) => (
             <div key={id} className="load-facts">
               <h2>{placeName(id)}</h2>

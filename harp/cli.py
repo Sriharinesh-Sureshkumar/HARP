@@ -12,8 +12,9 @@ import math
 import sys
 
 from harp import checker
+from harp.blast import Blast
 from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
-from harp.fleet import Crusher, Shift, plan_hauls, run, try_trucks, with_crushers
+from harp.fleet import Crusher, Shift, plan_hauls, run, try_trucks, with_blast, with_crushers
 from harp.fuel import fuel_used
 from harp.loader import load_bingham, load_map
 from harp.loading import FILL, Loading, LoadingError, count
@@ -89,6 +90,14 @@ def build_parser():
                        help="share of the shift that is worked. Normally 100, the best case")
     fleet.add_argument("--dump-spots", nargs=2, action="append", default=[], metavar=("DUMP", "NUMBER"),
                        help="trucks that can dump there at once. Normally 1")
+    fleet.add_argument("--blast", nargs=2, metavar=("PLACE", "MINUTE"),
+                       help="a planned blast at a place, or at a spot such as 250,-40, some minutes into the shift")
+    fleet.add_argument("--blast-clear", type=positive, default=Blast.clear_m, metavar="METRES",
+                       help=f"no truck is this close to the blast while the area is closed. Normally {Blast.clear_m}")
+    fleet.add_argument("--blast-before", type=positive, default=Blast.close_before_min, metavar="MINUTES",
+                       help=f"close the area this long before the blast. Normally {Blast.close_before_min} (assumed)")
+    fleet.add_argument("--blast-after", type=positive, default=Blast.reopen_after_min, metavar="MINUTES",
+                       help=f"open it again this long after the blast. Normally {Blast.reopen_after_min} (assumed)")
     fleet.add_argument("--crusher", nargs=3, action="append", default=[], metavar=("PLACE", "T_PER_HOUR", "HOPPER_T"),
                        help=f"a crusher's limit and the tonnes its hopper holds. "
                             f"Normally the map's own limit or {Crusher.rate_t_per_h:g}, and {Crusher.hopper_t:g}")
@@ -187,6 +196,17 @@ def number(text, what):
         raise PlanError(f"{what} must be a number, not '{text}'.") from None
 
 
+def planned_blast(options, network):
+    where, minute = options.blast
+    spot = where.split(",")
+    if where not in network.places and len(spot) == 2:
+        x, y = (number(part, "Each part of the blast's spot") for part in spot)
+    else:
+        at = network.junctions[find_place(network, where).junction]
+        x, y = at[0], at[1]
+    return Blast(x, y, number(minute, "The blast time"), options.blast_clear, options.blast_before, options.blast_after)
+
+
 def show_fleet(options):
     network = open_map(options.map)
     truck, filled = filled_truck(options)
@@ -199,7 +219,10 @@ def show_fleet(options):
     wanted = [(shovel, dump, whole(trucks, "The trucks")) for shovel, dump, trucks in options.haul]
     hauls = plan_hauls(loaded, empty, wanted, shift)
     shift = with_crushers(shift, network, hauls, limits)
-    result = run(truck, hauls, filled, shift)
+    without = run(truck, hauls, filled, shift)
+    if options.blast:
+        shift = with_blast(shift, planned_blast(options, network), hauls, (loaded, empty))
+    result = run(truck, hauls, filled, shift) if options.blast else without
 
     print(f"{network.name}\n{truck.name}, {options.driving} driving")
     print(f"Load: {filled.payload_t:.1f} t in {count(filled.passes)}")
@@ -225,6 +248,11 @@ def show_fleet(options):
     for place, c in result.crushers.items():
         print(f"  {place}: crushed {c.crushed_t:,.0f} t, working {c.busy_percent:.0f}% of the time, {c.left_t:,.0f} t left in "
               f"the hopper\n    Limit {c.limits.rate_t_per_h:,g} t/h, with a hopper of {c.limits.hopper_t:,g} t")
+    if options.blast:
+        print(f"  Blast at {options.blast[0]}, {float(options.blast[1]):g} min into the shift: closed for "
+              f"{options.blast_before + options.blast_after:g} min, {options.blast_clear:g} m around it\n"
+              f"    {result.held_trucks} trucks waited for it, {result.held_seconds / 3600:.1f} truck-hours in all. "
+              f"Without it: {without.tonnes:,.0f} t")
     for note in result.notes:
         print(f"  Note: {note}")
     if shift.availability_percent == shift.utilisation_percent == 100:

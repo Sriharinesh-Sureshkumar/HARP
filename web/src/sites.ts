@@ -4,7 +4,7 @@
 import loadingData from "../../harp/data/loading.json";
 import type { MineMap } from "./api";
 import { placed, SPOT_GAP_M, type Lane, type Playback, type State } from "./playback";
-import { LENGTH_M, LOAD_AT } from "./truckmodel";
+import { LENGTH_M, LOAD_AT } from "./trucksize";
 import { widthOf } from "./width";
 
 export interface Pad { // level ground for a machine
@@ -38,7 +38,8 @@ export interface PlantSite {
   north: number;
   width: number; // of the hopper
   belt: number; // metres along to the stockpile, or to the tunnel when there is none
-  tunnel: { x: number; y: number; east: number; north: number; far: number } | null; // from the stockpile: which way, and how far to its mouth
+  mill: { x: number; y: number; east: number; north: number; away: number } | null; // the processing plant, and how far its middle is from the stockpile's
+  tunnel: { x: number; y: number; east: number; north: number; far: number } | null; // from the end of the plant, or the stockpile: which way, and how far to its mouth
   leaves: Leaves;
 }
 
@@ -58,7 +59,9 @@ export const PILE_REACH_M = 13;
 const PILE_ROOM_M = 9;
 const SHOVEL_PAD_M = 20;
 const DRILL_PAD_M = 27;
-const DOZER_PAD_M = 26;
+const DUMP_PADS_M = [42, 26]; // a small one where there is no room
+export const MILL_PAD_M = 47;
+export const PRODUCT = { x: 15, z: 36 }; // where concentrate leaves the plant, across and along from its middle
 export const HOPPER_M = 8; // along
 const PLANT_PAD_M = 22;
 const STOCK_PAD_M = 21;
@@ -94,14 +97,55 @@ function roomiest<T extends { x: number; y: number }>(spots: T[], room: (spot: T
   return best;
 }
 
+/** Only the roads close to a spot, so that many places can be tried quickly. */
+function roadsNear(mine: MineMap, x: number, y: number, metres: number): MineMap {
+  const roads = mine.roads.flatMap((road) => road.points.slice(1).flatMap((b, i) => {
+    const a = road.points[i]!;
+    const [left, right, low, high] = [Math.min(a[0]!, b[0]!), Math.max(a[0]!, b[0]!), Math.min(a[1]!, b[1]!), Math.max(a[1]!, b[1]!)];
+    return left > x + metres || right < x - metres || low > y + metres || high < y - metres ? [] : [{ ...road, points: [a, b] }];
+  }));
+  return { ...mine, roads };
+}
+
 const RIGHT_ANGLE = Math.PI / 2;
+
+const dumpReach = (radius: number) => [radius + 13, radius + 19, radius + 34, radius + 60];
+
+/** Room for the crusher, the stockpile, the processing plant and the tunnel, one after the other. */
+function wholePlant(mine: MineMap, free: (x: number, y: number) => number, along: (angle: number, metres: number) => { x: number; y: number }, turns: number[]) {
+  let withoutTunnel = null;
+  const open = (a: { x: number; y: number }, b: { x: number; y: number }) => // no belt crosses a road
+    Array.from({ length: 11 }, (_, n) => n / 10).every((t) => clearOfRoads(mine, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) > 2);
+  for (const belt of [58, 80, 110])
+    for (const angle of turns) {
+      const [tower, stock] = [along(angle, 20), along(angle, belt)];
+      if (free(tower.x, tower.y) < 9 || free(stock.x, stock.y) < STOCK_PAD_M || !open(tower, stock)) continue;
+      for (const away of [72, 95, 125])
+        for (const bend of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5]) {
+          const way = angle + (bend * Math.PI) / 12;
+          const [east, north] = [Math.cos(way), Math.sin(way)];
+          const mill = { x: stock.x + away * east, y: stock.y + away * north, east, north, away };
+          if (free(mill.x, mill.y) < MILL_PAD_M || Math.hypot(mill.x - tower.x, mill.y - tower.y) < MILL_PAD_M + PLANT_PAD_M || !open(stock, mill)) continue;
+          const product = { x: mill.x + east * PRODUCT.z - north * PRODUCT.x, y: mill.y + north * PRODUCT.z + east * PRODUCT.x };
+          for (const turn of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5]) {
+            const out = way + (turn * Math.PI) / 12;
+            const [e, n] = [Math.cos(out), Math.sin(out)];
+            const hill = { x: product.x + (TUNNEL_FAR_M + 9) * e, y: product.y + (TUNNEL_FAR_M + 9) * n };
+            if (free(hill.x, hill.y) < TUNNEL_PAD_M || clearOfRoads(mine, product.x + 22 * e, product.y + 22 * n) < 8 || !open(product, hill)) continue;
+            return { angle, belt, mill, exit: { ...product, east: e, north: n, far: TUNNEL_FAR_M } };
+          }
+          withoutTunnel ??= { angle, belt, mill, exit: null };
+        }
+    }
+  return withoutTunnel;
+}
 
 /** Also tells the dumps where trucks should tip, so that they back up to the hopper or the waste pile. */
 export function planSites(mine: MineMap, playback: Playback, more: { leaves: Leaves; dragline: boolean } = { leaves: "belt", dragline: false }): Sites {
   const sites: Sites = { shovels: [], plants: [], drills: [], dozers: [], draglines: [], pads: [] };
   const bingham = mine.ground === "bingham"; // its ore goes straight from the crusher into a tunnel, on a belt
-  const free = (x: number, y: number) =>
-    Math.min(clearOfRoads(mine, x, y), ...sites.pads.map((pad) => Math.hypot(x - pad.x, y - pad.y) - pad.radius));
+  const free = (x: number, y: number, map = mine) =>
+    Math.min(clearOfRoads(map, x, y), ...sites.pads.map((pad) => Math.hypot(x - pad.x, y - pad.y) - pad.radius));
   const around = (x: number, y: number, metres: number[], first: number) =>
     metres.flatMap((away) => [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9].map((turn) => {
       const angle = first + (turn * Math.PI) / 9;
@@ -140,6 +184,28 @@ export function planSites(mine: MineMap, playback: Playback, more: { leaves: Lea
     if (place.kind !== "crusher" || !at || !stop) continue;
     const away = Math.max(0, -clearOfRoads(mine, at.x, at.y)) + HOPPER_M / 2 + 1; // the hopper stands beside the road
     const along = (angle: number, metres: number) => ({ x: at.x + (away + metres) * Math.cos(angle), y: at.y + (away + metres) * Math.sin(angle) });
+    const nearby = roadsNear(mine, at.x, at.y, 520);
+    const whole = wholePlant(nearby, (x, y) => free(x, y, nearby), along, turns);
+    if (whole) {
+      const { angle, belt, mill, exit } = whole;
+      const [hopper, middle, stock] = [along(angle, 0), along(angle, 15), along(angle, belt)];
+      const pad = (x: number, y: number, radius: number) => sites.pads.push({ x, y, height: at.height, radius });
+      pad(middle.x, middle.y, PLANT_PAD_M);
+      pad(stock.x, stock.y, STOCK_PAD_M);
+      pad(mill.x, mill.y, MILL_PAD_M);
+      pad((stock.x + mill.x) / 2, (stock.y + mill.y) / 2, 12);
+      if (exit) {
+        pad(exit.x + exit.east * (exit.far + 9), exit.y + exit.north * (exit.far + 9), TUNNEL_PAD_M);
+        pad(exit.x + exit.east * 22, exit.y + exit.north * 22, 13);
+      }
+      const [east, north] = [Math.cos(angle), Math.sin(angle)];
+      sites.plants.push({ place: place.id, x: hopper.x, y: hopper.y, height: at.height, east, north, width: 9 + (stop.spots - 1) * SPOT_GAP_M,
+        belt, mill, tunnel: exit, leaves: bingham ? "belt" : more.leaves });
+      const back = HOPPER_M / 2 + LENGTH_M / 2 - 0.6;
+      stop.tip = { x: hopper.x - east * back, y: hopper.y - north * back, east: -east, north: -north };
+      continue;
+    }
+    // No room for the whole plant: only the crusher, its belt and the tunnel.
     const ways = (bingham ? [62, 80, 110] : [58, 80, 110, 150]).flatMap((belt) => turns.map((angle) => ({ ...along(angle, 0), angle, belt })));
     const { spot, room } = roomiest(ways, ({ angle, belt }) => {
       const [tower, end] = [along(angle, 20), along(angle, bingham ? belt + 9 : belt)];
@@ -167,7 +233,7 @@ export function planSites(mine: MineMap, playback: Playback, more: { leaves: Lea
     pad(middle.x, middle.y, PLANT_PAD_M);
     sites.plants.push({
       place: place.id, x: spot.x, y: spot.y, height: at.height, east, north, width: 9 + (stop.spots - 1) * SPOT_GAP_M,
-      belt: spot.belt, tunnel, leaves: bingham ? "belt" : more.leaves,
+      belt: spot.belt, mill: null, tunnel, leaves: bingham ? "belt" : more.leaves,
     });
     const back = HOPPER_M / 2 + LENGTH_M / 2 - 0.6; // the tail hangs just over the edge
     stop.tip = { x: spot.x - east * back, y: spot.y - north * back, east: -east, north: -north };
@@ -183,15 +249,17 @@ export function planSites(mine: MineMap, playback: Playback, more: { leaves: Lea
   for (const place of mine.places) {
     const at = mine.junctions[place.junction];
     if (place.kind !== "dump" || !at) continue;
-    const { spot, room } = roomiest(around(at.x, at.y, [45, 60, 80, 110], 0), (s) => free(s.x, s.y), DOZER_PAD_M);
-    if (room < DOZER_PAD_M) continue;
-    const dozer = { place: place.id, x: spot.x, y: spot.y, height: at.height, radius: DOZER_PAD_M, east: Math.cos(spot.angle), north: Math.sin(spot.angle) };
+    const nearby = roadsNear(mine, at.x, at.y, 200);
+    const radius = DUMP_PADS_M.find((wanted) => roomiest(around(at.x, at.y, dumpReach(wanted), 0), (s) => free(s.x, s.y, nearby), wanted).room >= wanted);
+    if (!radius) continue;
+    const { spot } = roomiest(around(at.x, at.y, dumpReach(radius), 0), (s) => free(s.x, s.y, nearby), radius);
+    const dozer = { place: place.id, x: spot.x, y: spot.y, height: at.height, radius, east: Math.cos(spot.angle), north: Math.sin(spot.angle) };
     sites.dozers.push(dozer);
     sites.pads.push(dozer);
     const stop = playback.stops.get(place.id);
     const reach = Math.hypot(spot.x - at.x, spot.y - at.y);
-    if (stop && reach <= 60) { // trucks back up to the edge of the pile, a short way off the road
-      const back = TIP_LINE_M + LENGTH_M / 2;
+    if (stop && reach <= radius + 36) { // trucks back up onto the dump, a short way off the road
+      const back = tipLine(radius) + LENGTH_M / 2;
       stop.tip = { x: spot.x - dozer.east * back, y: spot.y - dozer.north * back, east: -dozer.east, north: -dozer.north };
     }
   }
@@ -230,7 +298,18 @@ export function drillAt(time: number): { done: number; across: number; along: nu
   return { done, across: from[0] + (to[0] - from[0]) * t, along: from[1] + (to[1] - from[1]) * t, depth: t < 1 ? 0 : (since - MOVE_S) / (HOLE_S - MOVE_S) };
 }
 
-export const TIP_LINE_M = 17; // from the middle of the waste pad to where trucks tip
+/** From the middle of a dump's top back to where trucks tip. Far more than a truck's length from the crest. */
+export const tipLine = (radius: number) => 0.65 * radius;
+
+/** The dozer pushes from the heaps to the crest and backs up. Metres along from the middle, for a dump of this size. */
+export function dumpDozerAt(time: number, radius: number): { along: number; across: number; pushing: boolean; tumble: number } {
+  const now = dozerAt(time);
+  const [from, to] = [9 - tipLine(radius), radius - 11];
+  const since = time % (PUSH_S + BACK_S);
+  // Rock rolls down the slope from just before the blade stops until a few seconds after.
+  const rolling = (since - PUSH_S + 3) / 12;
+  return { ...now, along: from + (to - from) * (now.along / PUSH_M + 0.5), tumble: rolling > 0 && rolling < 1 ? rolling : 0 };
+}
 
 /** A waste dump after some loads: the newest heaps, and how much of the big pile is there. */
 export function wasteAt(loads: number): { heaps: number; pile: number } {
@@ -273,10 +352,11 @@ export function draglineAt(time: number): { swing: number; out: number; up: numb
 }
 
 export const PUSH_M = 24;
+const [PUSH_S, BACK_S] = [30, 22];
 
 /** A dozer pushes forward, then backs up, a little further across each time. */
 export function dozerAt(time: number): { along: number; across: number; pushing: boolean } {
-  const [push, back] = [30, 22];
+  const [push, back] = [PUSH_S, BACK_S];
   const turn = Math.floor(time / (push + back));
   const since = time - turn * (push + back);
   const lanes = [-8, -4, 0, 4, 8, 4, 0, -4];

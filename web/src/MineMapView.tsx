@@ -23,6 +23,7 @@ interface Props {
   selectedRoad: string | null;
   onRoad: (id: string) => void;
   onPlace: (id: string) => void;
+  onSpot: ((x: number, y: number) => void) | null; // the next click only says where something is
 }
 
 // Leaflet drops points to draw faster. A small number keeps curves smooth.
@@ -33,7 +34,7 @@ const SNAP_PX = 14; // a click this close to a road or junction joins it
 
 const spots = (points: Point[]): L.LatLngTuple[] => points.map((p) => [p[1]!, p[0]!]);
 
-export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJunction, plan, fleet, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
+export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJunction, plan, fleet, closed, start, end, selectedRoad, onRoad, onPlace, onSpot }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   // Leaflet keeps the first click handlers it is given, so they read the newest ones from here.
@@ -269,6 +270,32 @@ export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJu
       group.remove();
     };
   }, [mine, editing, onEditing]);
+
+  // Taken before roads, places and trucks see the click.
+  const spotted = useRef(onSpot);
+  spotted.current = onSpot;
+  const picking = onSpot !== null;
+  useEffect(() => {
+    if (!picking) return;
+    const [frame, made] = [box.current!, map.current!];
+    let from = [0, 0];
+    const down = (event: PointerEvent) => { from = [event.clientX, event.clientY]; };
+    const click = (event: MouseEvent) => {
+      if (!frame.contains(event.target as Node) || (event.target as Element).closest(".leaflet-control") || Math.hypot(event.clientX - from[0]!, event.clientY - from[1]!) > 5) return;
+      event.stopPropagation();
+      const at = made.mouseEventToLatLng(event);
+      spotted.current?.(Math.round(at.lng), Math.round(at.lat));
+    };
+    const parent = frame.parentElement!; // above the trucks' own click handler
+    parent.addEventListener("pointerdown", down, true);
+    parent.addEventListener("click", click, true);
+    frame.classList.add("map-editing");
+    return () => {
+      parent.removeEventListener("pointerdown", down, true);
+      parent.removeEventListener("click", click, true);
+      frame.classList.remove("map-editing");
+    };
+  }, [picking]);
 
   return <div ref={box} className="map" aria-label={`Map of ${mine.name}`} />;
 }

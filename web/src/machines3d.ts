@@ -2,12 +2,14 @@
 
 import * as THREE from "three";
 
+import { mayWork } from "./blast3d";
 import { liftTowardsEye } from "./lift";
 import { BOOM_FOOT, BOOM_M, dozerModel, drillModel, graderModel, heap, MAST_M, ROD_AT, rockPile, shovelModel, spray, STICK_M, waterTank } from "./machinemodel";
+import { dumpModel, LAYER_HIGH_M, personModel, SLOPE, tumbleModel } from "./dumpmodel";
 import { countUpTo, diggingAt, type Playback } from "./playback";
 import { addPlants } from "./plants3d";
 import type { Centre } from "./roads3d";
-import { dozerAt, drillAt, GRADER_KMH, HOLES, patrolAt, TIP_LINE_M, WATER_KMH, wasteAt, type Pad, type Sites } from "./sites";
+import { drillAt, dumpDozerAt, GRADER_KMH, HOLES, patrolAt, tipLine, WATER_KMH, wasteAt, type Pad, type Sites } from "./sites";
 import { chassis } from "./truckmodel";
 
 /** Boom and stick angles, in radians up from level, that put the stick's end at a spot ahead and above the boom's foot. */
@@ -54,6 +56,30 @@ export function addMachines(scene: THREE.Object3D, sites: Sites, playback: Playb
     group.add(thing);
     stands.push({ thing, height });
     return thing;
+  };
+  /** A name that floats over a part of the plant. It always faces the viewer and is hidden by what is in front. */
+  const sign = (words: string, into: THREE.Object3D, at: readonly [number, number, number]) => {
+    const picture = document.createElement("canvas");
+    const pen = picture.getContext("2d")!;
+    const font = "600 44px Bahnschrift, 'DIN Alternate', 'Segoe UI', sans-serif";
+    pen.font = font;
+    [picture.width, picture.height] = [Math.ceil(pen.measureText(words).width) + 40, 68];
+    pen.font = font;
+    pen.fillStyle = "#f6f8f7";
+    pen.fillRect(0, 0, picture.width, picture.height);
+    pen.strokeStyle = "#1f2b33";
+    pen.lineWidth = 4;
+    pen.strokeRect(2, 2, picture.width - 4, picture.height - 4);
+    pen.fillStyle = "#1f2b33";
+    pen.fillText(words, 20, 49);
+    const map = new THREE.CanvasTexture(picture);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const paint = new THREE.SpriteMaterial({ map });
+    made.push(map, paint);
+    const board = new THREE.Sprite(paint);
+    board.scale.set((3.2 * picture.width) / picture.height, 3.2, 1);
+    board.position.set(...at);
+    into.add(board);
   };
   const facing = (east: number, north: number) => Math.atan2(east, -north);
 
@@ -126,6 +152,7 @@ export function addMachines(scene: THREE.Object3D, sites: Sites, playback: Playb
     });
     return (time: number) => {
       const now = drillAt(time + n * 4000); // so that they do not all move together
+      machine.visible = mayWork(playback, site.x, site.y, time);
       machine.position.set(now.across - ROD_AT.x, 0, now.along - ROD_AT.z);
       rod.position.y = 2 - now.depth * (MAST_M - 3);
       holes.forEach((hole, k) => { hole.visible = k < now.done; });
@@ -133,33 +160,57 @@ export function addMachines(scene: THREE.Object3D, sites: Sites, playback: Playb
   });
 
   const tractor = keep(dozerModel());
+  const { person, tumble } = keep({ person: personModel(), tumble: tumbleModel() });
   const dozers = sites.dozers.map((site) => {
+    const { radius } = site;
+    const line = tipLine(radius);
     const field = stand(site.x, site.y, site.height, facing(site.east, site.north));
-    // Loads tipped here in the simulation make new heaps, and the pile behind them grows.
+    const ground = keep(dumpModel(radius));
+    mesh(ground.slope, field, soil);
+    mesh(ground.bank, field);
+    mesh(ground.layer, field);
+    mesh(ground.lights, field);
+    const crew = new THREE.Group(); // they leave before a blast
+    field.add(crew);
+    const pickup = mesh(ground.pickup, crew);
+    pickup.position.set(-radius * 0.5, 0, -radius * 0.72);
+    pickup.rotation.y = 0.9;
+    const spotter = mesh(person, crew);
+    // Loads tipped here in the simulation make new heaps, and the dump beside them grows.
     const stop = playback.stops.get(site.place);
     const heaps = [0, 7, -7, 13, -13, 18].map((x) => {
       const pile = mesh(general.heap, field);
-      pile.position.set(x, 0, 1.5 - TIP_LINE_M);
+      pile.position.set(x, 0, 1.5 - line);
       return pile;
     });
-    const waste = mesh(general.pile, field);
-    waste.position.set(0, 0, 19);
-    const machine = new THREE.Group();
-    field.add(machine);
-    mesh(tractor.body, machine);
-    const [blade, load] = [mesh(tractor.blade, machine), mesh(tractor.load, machine)];
+    const waste = mesh(general.pile, field); // the newest rock on the older layer
+    waste.position.set((radius + 1) * Math.sin(2.05), LAYER_HIGH_M - 0.3, (radius + 1) * Math.cos(2.05));
+    const crewed = [0, 1].slice(0, radius > 30 ? 2 : 1).map((n) => {
+      const machine = new THREE.Group();
+      crew.add(machine);
+      mesh(tractor.body, machine);
+      const rolling = mesh(tumble, field);
+      return { machine, blade: mesh(tractor.blade, machine), load: mesh(tractor.load, machine), rolling, middle: radius > 30 ? 13 * (n * 2 - 1) : 0, late: n * 27 };
+    });
     return (time: number) => {
-      const now = dozerAt(time);
-      machine.position.set(now.across, 0, now.along + 2); // clear of the trucks that tip on the near side
-      blade.position.y = now.pushing ? 0 : 0.8;
-      load.visible = now.pushing;
+      crew.visible = mayWork(playback, site.x, site.y, time);
+      for (const { machine, blade, load, rolling, middle, late } of crewed) {
+        const now = dumpDozerAt(time + late, radius);
+        machine.position.set(middle + now.across, 0, now.along);
+        blade.position.y = now.pushing ? 0 : 0.8;
+        load.visible = now.pushing;
+        rolling.visible = now.tumble > 0 && crew.visible;
+        rolling.position.set(middle + now.across, 0.4 - SLOPE.down * now.tumble, radius - 1 + SLOPE.out * now.tumble);
+        rolling.rotation.x = now.tumble * 9;
+      }
+      spotter.position.set(-9 + 1.5 * Math.sin(time * 0.05), 0, -line - 4);
       const { heaps: fresh, pile } = wasteAt(stop ? countUpTo(stop.leave, time) : 0);
-      heaps.forEach((one, n) => { one.visible = n < fresh; });
-      waste.scale.setScalar(0.5 + 0.9 * pile);
+      heaps.forEach((one, n) => { one.visible = stop ? n < fresh : n === 1 || n === 2 || n === 4; }); // some, even when no trucks are sent here
+      waste.scale.setScalar(0.4 + 0.7 * pile);
     };
   });
 
-  const plants = addPlants({ mesh, stand, keep, facing }, sites, playback);
+  const plants = addPlants({ mesh, stand, keep, facing, sign }, sites, playback);
 
   // The water truck uses the first shovel's haul road and the grader the last one's.
   const lanes = [playback.trucks[0], playback.trucks.at(-1)].flatMap((truck, n) => {
@@ -185,6 +236,7 @@ export function addMachines(scene: THREE.Object3D, sites: Sites, playback: Playb
         ahead.set(s.east, s.climb * stretch, -s.north).normalize();
         side.set(0, 1, 0).cross(ahead).normalize();
         up.copy(ahead).cross(side);
+        thing.visible = mayWork(playback, s.x, s.y, time);
         place.makeBasis(side, up, ahead);
         thing.quaternion.setFromRotationMatrix(place);
         thing.position.set(s.x - centre.x, (s.height - centre.height) * stretch, centre.y - s.y);

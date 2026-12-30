@@ -5,9 +5,9 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import truckData from "../../harp/data/cat_777.json";
+import { FLOOR_SHARE, LENGTH_M, LOAD_AT } from "./trucksize";
 
 const size = truckData.size;
-export const LENGTH_M = size.length_m;
 const TAIL = -LENGTH_M / 2;
 const NOSE = LENGTH_M / 2;
 const REAR_AXLE = TAIL + size.rear_axle_to_tail_m;
@@ -83,7 +83,7 @@ export function chassis(): Part {
 
 // The floor is ours to choose: just over the rear tyres.
 const FLOOR_BACK = [TAIL, 3];
-const FLOOR_FRONT = [TAIL + size.body_length_m * 0.7, 2.6];
+const FLOOR_FRONT = [TAIL + size.body_length_m * FLOOR_SHARE, 2.6];
 const WALL_TOP = [TAIL + size.body_length_m * 0.78, size.canopy_height_m - 0.1];
 
 /** The body, measured from its hinge so that it can turn. */
@@ -105,9 +105,6 @@ export function bodyShape(): Part {
     sheet([WALL_TOP[0]! - 0.05, WALL_TOP[1]!], [BODY_FRONT, size.canopy_height_m], HALF_BODY, 0.2, PAINT),
   ]).translate(0, -HINGE.y, -HINGE.z);
 }
-
-/** The middle of the load, ahead of the middle of the truck. */
-export const LOAD_AT = (FLOOR_BACK[0]! + FLOOR_FRONT[0]!) / 2 + 0.3;
 
 /** Where the bottom of the rock is, from the hinge. */
 export const ROCK_BASE = new THREE.Vector3(0, 2.85 - HINGE.y, LOAD_AT - HINGE.z);

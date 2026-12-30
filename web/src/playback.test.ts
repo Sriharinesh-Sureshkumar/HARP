@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FleetResult, MineMap } from "./api";
-import { buildPlayback, Clock, clockText, countUpTo, drivenAt, laneOf, letter, lookOf, queues, stateAt } from "./playback";
+import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, laneOf, letter, lookOf, queues, stateAt } from "./playback";
 import { ruleWidth } from "./width";
 
 // A straight road 1,000 m east. Loaded trucks take 100 s and empty trucks 50 s.
@@ -115,5 +115,28 @@ describe("names and colours", () => {
     expect(lookOf(truck, {}, show.hauls, ["s"])).toEqual({ name: "A2", colour: "#f7bd16" });
     expect(lookOf(truck, { "s:2": { name: " Big Joe ", colour: "#ff0000" } }, show.hauls, ["s"])).toEqual({ name: "Big Joe", colour: "#ff0000" });
     expect(lookOf(truck, { "s:2": { name: "  " } }, show.hauls, ["s"]).name).toBe("A2");
+  });
+});
+
+describe("a planned blast", () => {
+  // 100 m round x = 600. Both loaded trucks wait at the shovel from 50 and 100 s until 300 s.
+  const waiting = buildPlayback({
+    ...result, blast: { x: 600, y: 0, minute: 4, clear_m: 100, closes_seconds: 100, opens_seconds: 340 },
+    visits: [[0, 1, 0, 0, 50, 300], [1, 1, 0, 50, 100, 320], [0, 0, 400, 400, 430, 430], [1, 0, 420, 430, 460, 460]],
+  } as unknown as FleetResult, mine, {});
+  const spot = (truck: number, time: number) => stateAt(waiting.trucks[truck]!, time, waiting.timing);
+  it("parks waiting trucks in a line, the first one ahead, and says why", () => {
+    expect(spot(0, 200)).toMatchObject({ doing: "waiting for the blast", kmh: 0, fill: 1 });
+    expect(spot(0, 200).x - spot(1, 200).x).toBeCloseTo(13.758);
+    expect(spot(1, 200).x).toBeGreaterThan(0);
+    expect(spot(0, 350).doing).toBe("driving loaded");
+  });
+  it("never shows a truck inside while it is closed, and never makes one jump", () => {
+    for (const truck of [0, 1])
+      for (let time = 50; time < 400; time += 0.1) {
+        const [a, b] = [spot(truck, time), spot(truck, time + 0.1)];
+        expect(closedOff(waiting.blast, a.x, a.y, time)).toBe(false);
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(4);
+      }
   });
 });

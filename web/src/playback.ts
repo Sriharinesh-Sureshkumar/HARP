@@ -15,7 +15,7 @@ const MOVE_UP_S = 8; // assumed: time to roll forward one place in a queue
 const REACH_M = 4; // the truck points from this far behind its middle to this far in front
 
 /** Row numbers in a visit from the server. */
-const [TRUCK, AT_SHOVEL, ARRIVE, START, LEAVE] = [0, 1, 2, 3, 4];
+const [TRUCK, AT_SHOVEL, ARRIVE, START, LEAVE, GO] = [0, 1, 2, 3, 4, 5];
 
 /** A route moved to the driving side, with what is needed to look up a time or a distance. */
 export interface Lane {
@@ -54,6 +54,8 @@ interface Visit {
   arrive: number;
   start: number;
   leave: number;
+  go: number; // when it drives off. Later than "leave" while it waits for a blast
+  parked: number; // metres along its next road where it waits until then
   stop: Stop;
   order: number; // its place in the stop's lists
 }
@@ -74,7 +76,23 @@ export interface Playback {
   stops: Map<string, Stop>; // by place
   hoppers: Map<string, Hopper>; // by crusher
   hauls: { shovel: string; dump: string }[];
+  blast: BlastPlan | null;
 }
+
+export interface BlastPlan {
+  x: number;
+  y: number;
+  clear: number; // metres
+  closes: number; // seconds
+  at: number;
+  opens: number;
+}
+
+export const DUST_S = 150; // assumed: how long the dust is drawn. Longer than real life, so that it can be seen at 60 times speed
+
+/** True while nobody may be at this spot. */
+export const closedOff = (blast: BlastPlan | null, x: number, y: number, time: number): boolean =>
+  blast !== null && time > blast.closes && time < blast.opens && Math.hypot(x - blast.x, y - blast.y) < blast.clear;
 
 export interface Timing {
   toLoad: number;
@@ -85,7 +103,7 @@ export interface Timing {
   payload: number;
 }
 
-export type Doing = "waiting to load" | "getting in place to load" | "loading" | "driving loaded" | "waiting to dump" | "getting in place to dump" | "dumping" | "driving empty";
+export type Doing = "waiting to load" | "getting in place to load" | "loading" | "driving loaded" | "waiting to dump" | "getting in place to dump" | "dumping" | "driving empty" | "waiting for the blast";
 
 export interface State {
   x: number;
@@ -189,7 +207,7 @@ export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<
     let stop = stops.get(place);
     if (!stop) stops.set(place, (stop = { arrive: [], start: [], leave: [], trucks: [], spots: atShovel ? 1 : spots[place] ?? 1 }));
     const [arrive, start, leave] = [row[ARRIVE]!, row[START]!, row[LEAVE]!];
-    truck.visits.push({ atShovel, arrive, start, leave, stop, order: stop.arrive.length });
+    truck.visits.push({ atShovel, arrive, start, leave, go: row[GO] ?? leave, parked: 0, stop, order: stop.arrive.length });
     stop.arrive.push(arrive);
     stop.start.push(start);
     stop.leave.push(leave);
@@ -204,7 +222,35 @@ export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<
     const emptyAt = landed.map((at) => (empty = Math.max(empty, at) + payload / rate));
     hoppers.set(place, { landed, emptyAt, rate, size: limits.hopper_t });
   }
-  return { trucks, seconds: result.worked_hours * 3600, timing: { toLoad, load, toDump, dump, passes, payload }, stops, hoppers, hauls: result.hauls };
+  const { blast: planned } = result;
+  const blast = planned
+    ? { x: planned.x, y: planned.y, clear: planned.clear_m, closes: planned.closes_seconds, at: planned.minute * 60, opens: planned.opens_seconds } : null;
+  if (blast) parkForBlast(trucks, blast);
+  return { blast, trucks, seconds: result.worked_hours * 3600, timing: { toLoad, load, toDump, dump, passes, payload }, stops, hoppers, hauls: result.hauls };
+}
+
+const PARKED_CLEAR_M = 10;
+
+/** Trucks waiting for a blast stand in a line at the start of their next road. The first one is the furthest along. */
+function parkForBlast(trucks: Truck[], blast: BlastPlan): void {
+  const lines = new Map<Lane, Visit[]>();
+  for (const truck of trucks)
+    for (const visit of truck.visits) {
+      if (visit.go <= visit.leave) continue;
+      const lane = visit.atShovel ? truck.loaded : truck.empty;
+      lines.set(lane, [...(lines.get(lane) ?? []), visit]);
+    }
+  for (const [lane, line] of lines) {
+    const most = Math.min(lane.length, line.length * QUEUE_GAP_M);
+    let room = 0;
+    while (room < most) {
+      const [x, y] = spotAt(lane, room + 1);
+      if (Math.hypot(x - blast.x, y - blast.y) < blast.clear + PARKED_CLEAR_M) break;
+      room++;
+    }
+    const gap = Math.min(QUEUE_GAP_M, room / line.length); // squeezed together when the road is short
+    line.sort((a, b) => a.leave - b.leave).forEach((visit, n) => { visit.parked = (line.length - n) * gap; });
+  }
 }
 
 /** Tonnes in a hopper. The crusher runs while there are any. The same rule as simulate() in harp/fleet.py. */
@@ -239,7 +285,12 @@ export function stateAt(truck: Truck, time: number, timing: Timing): State {
 
   if (time >= visit.leave) {
     const lane = atShovel ? truck.loaded : truck.empty;
-    const { metres, kmh } = drivenAt(lane, time - visit.leave);
+    const waits = visit.go > visit.leave;
+    let { metres, kmh } = drivenAt(lane, time - (time < visit.go ? visit.leave : visit.go));
+    if (waits && (time < visit.go ? metres >= visit.parked : metres <= visit.parked)) {
+      const doing = time < visit.go ? "waiting for the blast" : atShovel ? "driving loaded" : "driving empty";
+      return { ...placed(lane, visit.parked), kmh: 0, fill: atShovel ? 1 : 0, tip: 0, doing, trips };
+    }
     // Stop behind the trucks that are already waiting at the other end.
     const next = nextStop(truck, index);
     let free = lane.length;

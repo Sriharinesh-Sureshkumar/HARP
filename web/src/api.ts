@@ -121,6 +121,7 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   hauls: { shovel: string; dump: string; trucks: number }[];
   dump_spots: Record<string, number>;
   crushers: Record<string, { rate_t_per_h?: number; hopper_t?: number }>;
+  blast?: { x: number; y: number; minute: number; clear_m?: number; close_before_min?: number; reopen_after_min?: number };
   hours?: number;
   availability_percent?: number;
   utilisation_percent?: number;
@@ -169,7 +170,20 @@ export interface FleetResult {
   notes: string[];
   hauls: HaulResult[];
   routes: { loaded: DrivenRoute; empty: DrivenRoute }[]; // for each haul
-  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave
+  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave, go
+  blast?: BlastResult | null;
+}
+
+export interface BlastResult {
+  x: number;
+  y: number;
+  minute: number;
+  clear_m: number;
+  closes_seconds: number;
+  opens_seconds: number;
+  held_trucks: number;
+  held_seconds: number; // for all trucks together
+  tonnes_without: number;
 }
 
 /** The API answered, but could not do what was asked. */

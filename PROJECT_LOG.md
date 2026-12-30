@@ -1513,3 +1513,93 @@ So Bingham's own limit does not slow these 30 trucks, but the smaller crusher wo
 
 **Commands and results:** `python -m pytest -q`: 441 passed, 1 expected failure (road 2). `npm test`:
 160 passed. `npm run build`: succeeded.
+
+## 2026-12-31: Task 26, a planned blast
+
+**Options**
+- When trucks stop for a blast:
+  - A: trucks already on the road finish their drive, even through the area. Simple, but unsafe.
+  - B: clear the area first. No truck starts a drive that would still be inside when the area closes.
+- **Choice:** B, by the owner. Trucks wait at the shovel or dump, never inside.
+
+**The rule**
+- The area is a circle round the blast. It closes some time before the blast and opens some time after.
+- A drive starts only if no part of it is inside the circle, plus 30 m, while it is closed.
+- If a truck would be caught at a stop inside, or a queue would reach into the area, the shift is worked out
+  again with that truck kept back one drive earlier.
+- Trucks that waited to take the same road drive off 20 s apart.
+- A blast is refused, with the reason, when a shovel and its dump are both inside, or when trucks that start
+  the shift inside cannot get out in time.
+
+**Values**
+| | Value | Where it is from |
+|---|---|---|
+| Clearance | 500 m | DGMS (Tech) Circular 2 of 2003, India. It was 300 m until rock flew about 412 m and killed a supervisor |
+| Closes before | 30 min | Assumed. The US rule 30 CFR 56.6306 asks for enough warning to clear people, but gives no time |
+| Opens after | 30 min | Assumed. The same rule asks for a check first, but gives no time |
+| Extra margin | 30 m | Assumed |
+| Gap between released trucks | 20 s | Assumed |
+
+**What a blast costs** (Bingham, 10 trucks at each of 3 shovels to the crusher, 8 h, blast after 240 min)
+| Blast at | Moved | Change | Trucks that waited | Waiting, added up |
+|---|---|---|---|---|
+| No blast | 25,134 t | | | |
+| Shovel east | 23,381 t | -7.0% | 10 | 10.5 h |
+| Shovel south low | 23,379 t | -7.0% | 20 | 13.4 h |
+| Crusher | 21,376 t | -15.0% | 30 | 22.7 h |
+| Waste dump | 25,134 t | 0% | 0 | 0 h |
+
+**Checks**
+- 120 random mines: no truck is inside the closed area at any second.
+- 40 random mines against a second simulator that ticks every second: all equal. Also sums by hand.
+- With the rule for caught trucks switched off, 56 of the tests failed, so they do guard it.
+- In the browser: Bingham Canyon and the example map (150 m clearance), flat and 3D, and a phone-sized screen.
+
+**Problems and fixes**
+- All waiting trucks first drove off in the same second, on top of each other. They now leave 20 s apart. A first
+  try spaced them by place, which held trucks whose own road was clear. It is now by road.
+- The red curtain in 3D was hidden inside the pit wall. It now follows the ground.
+- Parked trucks were drawn at one spot when the circle began close by. They now use all the room there is.
+
+**Known limits**
+- The crusher keeps running while the area is closed. The shovel is not moved back, and that time is not counted.
+- One blast in a shift. The 500 m example is too big for the small example map, which refuses it.
+- This is not a blast design.
+
+## 2026-12-31: Task 27, a busier waste dump and a full processing plant
+
+**Asked for by the owner:** the waste dump looked empty and the crusher plant too simple.
+
+**Waste dump**
+- A bigger pad with an edge, a slope and an older layer. Two dozers push rock over the edge and it rolls down.
+- A spotter, lights and a pickup. The crew leaves when the dump is inside a closed blast area.
+- Trucks tip far more than one truck length from the edge. MSHA's dumping advice asks for at least that at
+  stockpiles, and for lit dump areas.
+- Three heaps stand there when no trucks are sent. When trucks are sent, heaps and pile come from real loads.
+
+**Processing plant**
+- Crusher, stockpile, a large mill and two ball mills, cyclones, 12 flotation tanks, a thickener and filters.
+  Then a belt or road trucks take the dark concentrate into the tunnel.
+- The order of grinding, flotation and dewatering follows a published copper flowsheet (911metallurgist.com).
+  The stockpile, cyclones and thickener are our own addition to it. Layout, sizes and speeds are our own drawing.
+- Bingham's real plant is at Copperton, at the other end of its tunnel. It is drawn beside the crusher only so
+  that the steps can be seen, and the website says so.
+- Where the plant does not fit between the roads, the older, smaller drawing is used.
+
+**Neither changes any result.**
+
+**Problems and fixes**
+- The first page load had the whole 3D library in it, through one truck size. The size now has its own file:
+  the first load went from 727 kB to 479 kB.
+- A belt could cross a road on tight maps. Plant places where it would are now left out.
+
+**Files (tasks 26 and 27):** added `harp/blast.py`, `harp/data/blast.json`, `tests/test_blast.py`, and in `web/src`:
+`blast3d.ts`, `dumpmodel.ts`, `millmodel.ts`, `trucksize.ts`. Changed `harp/fleet.py`, `harp/cli.py`, `api/main.py`,
+`tests/test_api.py`, `tests/test_cli.py`, `README.md`, and in `web/src`: `App.tsx`, `FleetPanel.tsx`, `MineMapView.tsx`,
+`MineView3D.tsx`, `Player.tsx`, `api.ts`, `fleet.ts`, `machines3d.ts`, `plantmodel.ts`, `plants3d.ts`, `playback.ts`,
+`sites.ts`, `styles.css`, `truckmodel.ts`, `trucks2d.ts`, `trucks3d.ts`, and the tests of `fleet`, `playback` and `sites`.
+
+**Commands and results:** `python -m pytest -q`: 620 passed, 1 expected failure (road 2). `npm test`:
+166 passed. `npm run build`: succeeded.
+
+**Open question:** should one shovel send its trucks to the waste dump by default?

@@ -71,9 +71,21 @@ browser. The space between queued trucks is only for drawing.
 In 3D a shovel fills each truck, one bucket for each pass of the simulation. Drills, dozers, a grader and
 a water truck also work around the mine. They are only for show, change no result, and can be switched off.
 
-At the crusher, trucks tip into the hopper and a belt carries crushed rock into a tunnel. The plant runs only
-while the simulated hopper holds rock, but its layout is only a drawing. On your own maps, road trucks can
-take the rock instead, and a dragline can be shown.
+At the crusher, trucks tip into the hopper and a belt carries crushed rock to a stockpile and a processing
+plant: grinding mills, flotation tanks, a thickener and filters. The product leaves through a tunnel, by belt
+or, on your own maps, by road trucks. The crusher runs only while the simulated hopper holds rock. The rest is
+a drawing: Bingham Canyon's real plant is not beside its crusher. On waste dumps, dozers push the tipped rock
+over the edge. A dragline can be shown on your own maps.
+
+A shift can have a planned blast. Its area closes before the blast and opens after it, and trucks wait at the
+shovel or dump until they can stay clear:
+
+```powershell
+.venv\Scripts\harp fleet --haul shovel_east crusher 10 --blast shovel_east 240
+```
+
+The normal clearance is 500 m, from a circular of India's mine safety regulator (DGMS). Closing 30 minutes before
+and opening 30 minutes after are assumed. This is not a blast design: never use it to choose a safe distance.
 
 It is simplified: trucks do not hold each other up on the road, every load takes the same time, and
 nothing breaks down in the middle of a shift.

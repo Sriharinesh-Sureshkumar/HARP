@@ -1,5 +1,6 @@
 // What a user types about a shift with several trucks. The limits are in harp/fleet.py.
 
+import blastData from "../../harp/data/blast.json";
 import crusherData from "../../harp/data/crusher.json";
 import type { FleetSettings, MineMap } from "./api";
 import { placeName } from "./format";
@@ -11,7 +12,21 @@ export interface FleetText {
   hours: string;
   availability: string;
   utilisation: string;
+  blast: BlastText;
 }
+
+export interface BlastText {
+  on: boolean;
+  place: string; // "" for the first shovel, or SPOT
+  spot: [number, number] | null; // picked on the map
+  minute: string;
+  clear: string;
+  before: string;
+  after: string;
+}
+
+export const SPOT = "a spot on the map";
+export const BLAST = { minute: 240, clear: blastData.clear_m.value, before: blastData.close_before_min.value, after: blastData.reopen_after_min.value };
 
 export const TRUCKS = "10"; // an example, not any mine's real number
 
@@ -19,7 +34,15 @@ export const shovels = (mine: MineMap) => mine.places.filter((place) => place.ki
 export const dumps = (mine: MineMap) =>
   mine.places.filter((place) => place.kind === "crusher" || place.kind === "dump").map((place) => place.id);
 
-export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "", availability: "", utilisation: "" };
+export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "", availability: "", utilisation: "",
+  blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" } };
+
+/** Where the blast is: a spot, a place, or else the first shovel. */
+export const blastPlace = (text: FleetText, mine: MineMap): string => {
+  const { place, spot } = text.blast;
+  if (place === SPOT && spot) return SPOT;
+  return mine.places.some((p) => p.id === place) ? place : shovels(mine)[0] ?? "";
+};
 
 /** The limits a crusher has when nothing is typed: the map's own, or else harp/data/crusher.json. */
 export const normalCrusher = (mine: MineMap, id: string) => ({
@@ -34,7 +57,7 @@ export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
   return { dump: typed && there.includes(typed.dump) ? typed.dump : there[0] ?? "", trucks: typed?.trucks ?? TRUCKS };
 }
 
-type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "hours" | "availability_percent" | "utilisation_percent">;
+type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "hours" | "availability_percent" | "utilisation_percent">;
 
 /** What to send, or a sentence that says what to correct. A shovel with 0 trucks is left out. */
 export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
@@ -75,6 +98,19 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
     if (!typed.trim()) continue;
     if (!Number.isFinite(Number(typed))) return `${what} must be a number.`;
     part[name] = Number(typed);
+  }
+  const { blast } = text;
+  if (blast.on) {
+    const place = blastPlace(text, mine);
+    const at = mine.junctions[mine.places.find((p) => p.id === place)?.junction ?? ""];
+    const [x, y] = place === SPOT ? blast.spot! : [at?.x ?? 0, at?.y ?? 0];
+    const read = (typed: string, normal: number) => (typed.trim() ? Number(typed) : normal);
+    const wanted = {
+      x, y, minute: read(blast.minute, BLAST.minute), clear_m: read(blast.clear, BLAST.clear),
+      close_before_min: read(blast.before, BLAST.before), reopen_after_min: read(blast.after, BLAST.after),
+    };
+    if (!Object.values(wanted).every(Number.isFinite)) return "The blast's boxes must hold numbers.";
+    part.blast = wanted;
   }
   return part;
 }

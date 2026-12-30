@@ -97,6 +97,9 @@ export const roadTruckModel = () => ({
   load: heap(1.05, 1.1, 5, 9).translate(0, 1.6, -1.4),
 });
 
+/** Concentrate is a fine, dark powder. */
+export const concentrateLoad = () => painted(heap(1.05, 1.1, 5, 9).translate(0, 1.6, -1.4), "#3b423c");
+
 export const BOOM = { foot: 5, high: 28, long: 40 }; // metres, assumed: a small dragline
 export const draglineModel = () => {
   const angle = Math.atan2(BOOM.high - 3, BOOM.long - BOOM.foot);

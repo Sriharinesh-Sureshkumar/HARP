@@ -2,8 +2,8 @@
 
 import type L from "leaflet";
 
-import { diggingAt, stateAt, type FleetShow } from "./playback";
-import { dozerAt, draglineAt, GRADER_KMH, patrolAt, WATER_KMH } from "./sites";
+import { closedOff, diggingAt, DUST_S, stateAt, type FleetShow } from "./playback";
+import { dumpDozerAt, draglineAt, GRADER_KMH, patrolAt, WATER_KMH } from "./sites";
 
 const DOT_PX = 6.5; // radius
 const TRUCK_M = 5.4; // half a truck's length: zoomed in, a dot is as big as its truck
@@ -45,6 +45,28 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
     });
     pen.font = "600 12px Bahnschrift, 'DIN Alternate', 'Segoe UI', sans-serif";
     pen.textAlign = "center";
+    const { blast } = playback;
+    if (blast && clock.time < blast.opens) {
+      // The ground that is closed, or will be.
+      const at = map.latLngToContainerPoint([blast.y, blast.x]);
+      const far = 2 ** map.getZoom();
+      const [shut, since] = [clock.time > blast.closes, clock.time - blast.at];
+      pen.beginPath();
+      pen.arc(at.x, at.y, blast.clear * far, 0, 2 * Math.PI);
+      pen.fillStyle = shut ? "rgb(200 55 45 / 0.2)" : "rgb(200 55 45 / 0.05)";
+      pen.fill();
+      pen.lineWidth = 2.5;
+      pen.strokeStyle = "#a8322a";
+      pen.setLineDash(shut ? [] : [8, 7]);
+      pen.stroke();
+      pen.setLineDash([]);
+      const dust = since >= 0 && since < DUST_S;
+      pen.beginPath();
+      pen.arc(at.x, at.y, dust ? Math.max(12, 45 * far) * (1 - Math.exp(-since / 12)) + 4 : 6, 0, 2 * Math.PI);
+      pen.fillStyle = dust ? `rgb(150 128 98 / ${0.85 * (1 - since / DUST_S)})` : "#a8322a";
+      pen.fill();
+    }
+    const works = (site: { x: number; y: number }) => !closedOff(blast, site.x, site.y, clock.time);
     if (sites) {
       // Working machines: small squares. A shovel has a line for its arm.
       const square = (x: number, y: number, metres: number, arm?: [number, number]) => {
@@ -79,10 +101,15 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
       for (const site of sites.plants) {
         // The belt, or the road, to the tunnel's mouth.
         const path: [number, number][] = [[site.x, site.y], [site.x + site.east * site.belt, site.y + site.north * site.belt]];
+        if (site.mill) {
+          path.push([site.mill.x, site.mill.y]);
+          if (site.tunnel) path.push([site.tunnel.x, site.tunnel.y]);
+        }
         if (site.tunnel) path.push([site.tunnel.x + site.tunnel.east * site.tunnel.far, site.tunnel.y + site.tunnel.north * site.tunnel.far]);
         line(path, "#1f2b33", 4);
         line(path, "#ffffff", 1.5);
         square(...path.at(-1)!, 5);
+        if (site.mill) square(site.mill.x, site.mill.y, 14);
         square(site.x + site.east * 20, site.y + site.north * 20, 5);
       }
       for (const site of sites.draglines) {
@@ -98,14 +125,14 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
         const angle = from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * swing;
         square(site.x, site.y, 3.5, [Math.cos(angle), Math.sin(angle)]);
       }
-      for (const site of sites.drills) square(site.x, site.y, 3);
-      for (const site of sites.dozers) {
-        const { along } = dozerAt(clock.time);
+      for (const site of sites.drills.filter(works)) square(site.x, site.y, 3);
+      for (const site of sites.dozers.filter(works)) {
+        const { along } = dumpDozerAt(clock.time, site.radius);
         square(site.x + site.east * along, site.y + site.north * along, 2.5);
       }
       for (const [truck, kmh] of [[playback.trucks[0], WATER_KMH], [playback.trucks.at(-1), GRADER_KMH]] as const) {
         const at = truck && patrolAt(truck.loaded, truck.empty, clock.time, kmh);
-        if (at) square(at.x, at.y, 3);
+        if (at && works(at)) square(at.x, at.y, 3);
       }
     }
     const order = states.map((_, i) => i).filter((i) => i !== picked);

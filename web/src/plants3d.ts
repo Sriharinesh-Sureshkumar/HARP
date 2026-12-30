@@ -2,9 +2,11 @@
 
 import * as THREE from "three";
 
+import { personModel } from "./dumpmodel";
 import { heap } from "./machinemodel";
 import { hopperAt, type Playback } from "./playback";
-import { BOOM, beltModel, binModel, draglineModel, hopperModel, legsModel, lumpStep, mantleModel, roadTruckModel, STOCK_HIGH_M, stockModel, TOWER_AT, towerModel, tunnelModel } from "./plantmodel";
+import { BOOM, beltModel, binModel, concentrateLoad, draglineModel, hopperModel, legsModel, lumpStep, mantleModel, roadTruckModel, STOCK_HIGH_M, stockModel, TOWER_AT, towerModel, tunnelModel } from "./plantmodel";
+import { AT, ballModel, FEED, frothModel, plantModel, rakeModel, sagModel, waterModel } from "./millmodel";
 import { draglineAt, HOPPER_M, ROAD_TRUCKS, roadTruckAt, type PlantSite, type Sites } from "./sites";
 import { block } from "./truckmodel";
 
@@ -12,6 +14,7 @@ import { block } from "./truckmodel";
 export interface Kit {
   mesh: (shape: THREE.BufferGeometry, into: THREE.Object3D, paint?: THREE.Material) => THREE.Mesh;
   stand: (x: number, y: number, height: number, turn?: number) => THREE.Group;
+  sign: (words: string, into: THREE.Object3D, at: readonly [number, number, number]) => void; // a floating name
   keep: <T extends Record<string, THREE.BufferGeometry>>(shapes: T) => T;
   facing: (east: number, north: number) => number;
 }
@@ -53,7 +56,7 @@ function addPlant(kit: Kit, site: PlantSite, playback: Playback): Move {
   const out = kit.mesh(shapes.rock, tower);
   out.position.y = 2.9;
   out.scale.set(4, 1.5, 4);
-  const mouth = site.tunnel === null && site.leaves === "belt";
+  const mouth = !site.mill && site.tunnel === null && site.leaves === "belt";
   const belts = [
     addBelt(kit, field, [HOPPER_M / 2 - 1, 1.3], [TOWER_AT - 2.6, 11.3]),
     addBelt(kit, field, [TOWER_AT + 1, 2.6], mouth ? [site.belt + 2.2, 2.2] : [site.belt, STOCK_HIGH_M + 2.6]),
@@ -62,6 +65,7 @@ function addPlant(kit: Kit, site: PlantSite, playback: Playback): Move {
   if (mouth) kit.mesh(shapes.tunnel, field).position.z = site.belt;
   else {
     kit.mesh(shapes.stock, field).position.z = site.belt;
+    if (site.mill) moves.push(addMill(kit, site, site.mill));
     if (site.tunnel) moves.push(addExit(kit, site, site.tunnel, shapes.tunnel));
   }
   const hopper = playback.hoppers.get(site.place);
@@ -77,15 +81,46 @@ function addPlant(kit: Kit, site: PlantSite, playback: Playback): Move {
   };
 }
 
+/** The processing plant: a belt from the stockpile, mills, flotation, a thickener and filters. */
+function addMill(kit: Kit, site: PlantSite, mill: NonNullable<PlantSite["mill"]>): Move {
+  const field = kit.stand(mill.x, mill.y, site.height, kit.facing(mill.east, mill.north));
+  const shapes = kit.keep({ still: plantModel(), sag: sagModel(), ball: ballModel(), froth: frothModel(), rake: rakeModel(), water: waterModel(), person: personModel() });
+  kit.mesh(shapes.still, field);
+  const feed = addBelt(kit, field, [11 - mill.away, 1.4], [FEED.to, FEED.high]);
+  const put = (shape: THREE.BufferGeometry, x: number, y: number, z: number) => {
+    const part = kit.mesh(shape, field);
+    part.position.set(x, y, z);
+    return part;
+  };
+  const sag = put(shapes.sag, AT.sag.x, AT.sag.high, AT.sag.z);
+  const balls = AT.balls.map(({ x, z }) => put(shapes.ball, x, AT.ball.high, z));
+  const froth = AT.cells.rows.flatMap((z, row) => AT.cells.columns.map((x) => put(shapes.froth, x, AT.cells.high[row]! - 0.25, z)));
+  put(shapes.water, AT.thickener.x, AT.thickener.high - 0.5, AT.thickener.z);
+  const rake = put(shapes.rake, AT.thickener.x, AT.thickener.high - 0.35, AT.thickener.z);
+  const people = [[-24, 19], [4, 20], [24, -8]].map(([x, z]) => put(shapes.person, x!, 0, z!));
+  for (const [words, x, y, z] of [
+    ["Grinding mills", 0, 21, -22], ["Flotation tanks", 0, 11.5, 5.5], ["Thickener", AT.thickener.x, 9, AT.thickener.z], ["Filters", AT.filter.x, 15, AT.filter.z - 3],
+  ] as const) kit.sign(words, field, [x, y, z]);
+  // Made-up speeds: real large mills turn about 10 times a minute, and a thickener's arms far slower.
+  return (time) => {
+    feed(time, true); // the stockpile keeps the plant busy while the crusher waits
+    sag.rotation.z = time * 1.1;
+    balls.forEach((ball) => { ball.rotation.z = -time * 1.5; });
+    froth.forEach((top, n) => { top.rotation.y = time * 0.5 + n; top.position.y = AT.cells.high[n < AT.cells.columns.length ? 0 : 1]! - 0.25 + 0.08 * Math.sin(time * 1.7 + n); });
+    rake.rotation.y = time * 0.08;
+    people.forEach((person, n) => { person.position.x = [-24, 4, 24][n]! + 4 * Math.sin(time * 0.12 + n * 2); person.rotation.y = Math.cos(time * 0.12 + n * 2) > 0 ? Math.PI / 2 : -Math.PI / 2; });
+  };
+}
+
 /** From the stockpile into the tunnel: a belt, or trucks made for public roads. */
 function addExit(kit: Kit, site: PlantSite, tunnel: NonNullable<PlantSite["tunnel"]>, shape: THREE.BufferGeometry): Move {
   const field = kit.stand(tunnel.x, tunnel.y, site.height, kit.facing(tunnel.east, tunnel.north));
   kit.mesh(shape, field).position.z = tunnel.far;
   if (site.leaves === "belt") {
     const run = addBelt(kit, field, [9, 1.4], [tunnel.far + 2.2, 2.4]);
-    return (time) => run(time, true); // the stockpile keeps it busy
+    return (time) => run(time, true); // the plant or the stockpile keeps it busy
   }
-  const shapes = kit.keep({ ...roadTruckModel(), bin: binModel(), deck: block([-LANE_M - 2.2, 0.02, 4], [LANE_M + 2.2, 0.1, tunnel.far + 2], "#575b5c") });
+  const shapes = kit.keep({ ...roadTruckModel(), fine: concentrateLoad(), bin: binModel(), deck: block([-LANE_M - 2.2, 0.02, 4], [LANE_M + 2.2, 0.1, tunnel.far + 2], "#575b5c") });
   kit.mesh(shapes.deck, field);
   kit.mesh(shapes.bin, field).position.set(LANE_M, 0, BIN_AT);
   const feed = addBelt(kit, field, [8, 2], [BIN_AT - 1, 9.8], false);
@@ -94,7 +129,8 @@ function addExit(kit: Kit, site: PlantSite, tunnel: NonNullable<PlantSite["tunne
     const truck = new THREE.Group();
     field.add(truck);
     kit.mesh(shapes.body!, truck);
-    return { truck, load: kit.mesh(shapes.load!, truck) };
+    const load = kit.mesh(site.mill ? shapes.fine : shapes.load!, truck);
+    return { truck, load };
   });
   return (time) => {
     feed(time, true);

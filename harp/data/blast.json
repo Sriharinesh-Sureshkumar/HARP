@@ -1,0 +1,19 @@
+{
+  "note": "The normal values for a planned blast. All of them can be changed.",
+  "clear_m": {
+    "value": 500,
+    "note": "India's mine safety regulator asks mines to treat every place within 500 m of the blast as the danger zone. The rule was 300 m, but a person about 412 m away was killed by flying rock.",
+    "source": {
+      "title": "DGMS (SOMA)/(Tech) Circular No. 2 of 2003, Dangers due to blasting projectiles, 31 January 2003",
+      "url": "https://elibrarywcl.wordpress.com/wp-content/uploads/2015/02/dgms-cir_02_03-blasting-projectiles.pdf"
+    }
+  },
+  "close_before_min": {
+    "value": 30,
+    "note": "Assumed. The US rule 30 CFR 56.6306 asks for ample warning so that everyone can leave, but gives no time."
+  },
+  "reopen_after_min": {
+    "value": 30,
+    "note": "Assumed. 30 CFR 56.6306 says work may restart only after the area is examined, but gives no time."
+  }
+}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { clockText, hopperAt, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
+import { type BlastPlan, clockText, hopperAt, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
 import { placeName } from "./format";
 import { Assumed, Info } from "./Info";
 
@@ -48,6 +48,7 @@ export function Player({ show, onShowNames, machines, onMachines, dragline, onDr
     };
   }, [playback, clock]);
 
+  const { blast } = playback;
   return (
     <div ref={bar} className="player" role="group" aria-label="Shift playback">
       <button className="main-button" onClick={() => (clock.playing ? clock.pause() : clock.play())}>{clock.playing ? "Pause" : "Play"}</button>
@@ -82,15 +83,27 @@ export function Player({ show, onShowNames, machines, onMachines, dragline, onDr
         <p>Times come from the simulation. The gaps between queued trucks are only for drawing, and some mines drive on the left.</p>
         <p>Trucks do not slow each other down, so they can pass through each other. In a real mine they queue on the road too.</p>
         <p>Shovels load in time with the simulation, one bucket for each pass. Drills, dozers, the grader and the water truck are only for show: they change no result.</p>
-        <p>The crusher runs while its hopper holds rock, as in the simulation. The plant, belts, tunnel{onDragline && ", road trucks"} and stockpile are a drawing of the steps, not a real layout.</p>
+        <p>The crusher runs while its hopper holds rock, as in the simulation. What follows is a drawing of the steps in a copper plant, not a real layout.</p>
+        <p>Mills grind the ore with water. In flotation tanks, bubbles lift the copper minerals off. A thickener and filters take the water out. The dark powder left is concentrate.</p>
+        <p>Trucks sent to a waste dump tip well short of its edge, and a dozer pushes the rock over. A spotter and lights help, as US mine safety advice asks for good lighting.</p>
         {onDragline
           ? <p>A dragline strips soft cover off flat coal seams. It is only for show too.</p>
-          : <p>Bingham Canyon's ore really leaves on a conveyor through a tunnel about 3 miles long. The place of this tunnel is not the real one.</p>}
+          : <p>Bingham Canyon's real plant is at Copperton. Ore reaches it on a conveyor, through a tunnel about 3 miles long. The plant is drawn beside the crusher here so that you can see the steps.</p>}
       </Info>
+      {blast && <span className={clock.time > blast.closes && clock.time < blast.opens ? "blast-note closed" : "blast-note"} role="status">{blastWords(blast, clock.time)}</span>}
       <Assumed things={["trucks keep right", "the space between queued trucks"]} />
-      {machines && <span className="assumed">Only for show: drills, dozers, grader, water truck{dragline && ", dragline"} and the plant’s layout.</span>}
+      {machines && <span className="assumed">Only for show: drills, dozers, grader, water truck, waste dump crew{dragline && ", dragline"} and the processing plant.</span>}
     </div>
   );
+}
+
+/** Whole minutes only, so that a screen reader is not told every second. */
+export function blastWords({ closes, at, opens }: BlastPlan, time: number): string {
+  const minutes = (until: number) => `${Math.max(1, Math.ceil((until - time) / 60))} min`;
+  if (time <= closes) return `Blast area closes in ${minutes(closes)}`;
+  if (time < at) return `Blast area closed. Blast in ${minutes(at)}`;
+  if (time < opens) return `Blasted. Area opens in ${minutes(opens)}`;
+  return "Blast area open again";
 }
 
 /** The truck being followed: what it is doing now, and its name and colour. */

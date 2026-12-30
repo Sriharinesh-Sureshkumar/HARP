@@ -22,9 +22,10 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 import harp
+from harp.blast import Blast
 from harp.checker import check
 from harp.compare import PlanError, compare, fill, find_place, prepare, quickest, usual_load
-from harp.fleet import MOST_HAULS, Shift, plan_hauls, run, try_trucks, with_crushers
+from harp.fleet import MOST_HAULS, Shift, plan_hauls, run, try_trucks, with_blast, with_crushers
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
 from harp.network import MapError
@@ -98,6 +99,16 @@ class CrusherRequest(Limits):
     hopper_t: float | None = Field(None, allow_inf_nan=False)
 
 
+class BlastRequest(Limits):
+    """A planned blast. The normal values and their sources are in harp/data/blast.json."""
+    x: float = Field(allow_inf_nan=False)
+    y: float = Field(allow_inf_nan=False)
+    minute: float = Field(allow_inf_nan=False, description="Minutes from the start of the shift.")
+    clear_m: float = Field(Blast.clear_m, allow_inf_nan=False)
+    close_before_min: float = Field(Blast.close_before_min, allow_inf_nan=False)
+    reopen_after_min: float = Field(Blast.reopen_after_min, allow_inf_nan=False)
+
+
 class FleetRequest(DriveRequest):
     """A shift. The limits are in harp/fleet.py."""
     hauls: list[HaulRequest] = Field(min_length=1, max_length=MOST_HAULS)
@@ -106,6 +117,7 @@ class FleetRequest(DriveRequest):
     utilisation_percent: float = Field(100, allow_inf_nan=False, description="Share of the shift that is worked.")
     dump_spots: dict[str, int] = Field(default_factory=dict, max_length=MOST_HAULS, description="Trucks that can dump at once. Normally 1.")
     crushers: dict[str, CrusherRequest] = Field(default_factory=dict, max_length=MOST_HAULS, description="Limits of the crushers in use.")
+    blast: BlastRequest | None = None
 
 
 class CheckRequest(Limits):
@@ -253,6 +265,9 @@ def fleet(request: FleetRequest):
         shift = with_crushers(shift, network, hauls, {place: (c.rate_t_per_h, c.hopper_t) for place, c in request.crushers.items()})
         routes = [{"loaded": drive_points(trips[0], h.shovel, h.dump), "empty": drive_points(trips[1], h.dump, h.shovel)}
                   for h in hauls]
+        without = shift
+        if request.blast:
+            shift = with_blast(shift, Blast(**request.blast.model_dump()), hauls, trips)
     result = run(truck, hauls, filled, shift)
     return {
         "loading": describe_load(filled), "worked_hours": round(shift.seconds / 3600, 3),
@@ -262,6 +277,10 @@ def fleet(request: FleetRequest):
         "crushers": {place: {"rate_t_per_h": c.limits.rate_t_per_h, "hopper_t": c.limits.hopper_t, "crushed_t": round(c.crushed_t, 1),
                              "left_t": round(c.left_t, 1), "busy_percent": round(c.busy_percent, 1)}
                      for place, c in result.crushers.items()},
+        "blast": request.blast and {
+            **request.blast.model_dump(), "closes_seconds": shift.closure.closes, "opens_seconds": shift.closure.opens,
+            "held_trucks": result.held_trucks, "held_seconds": round(result.held_seconds, 1),
+            "tonnes_without": round(run(truck, hauls, filled, without).tonnes, 1)},
         "notes": result.notes,
         "hauls": [{
             "shovel": h.haul.shovel, "dump": h.haul.dump, "trucks": trucks, "working": h.haul.trucks,
@@ -278,8 +297,8 @@ def fleet(request: FleetRequest):
         "note": "Prototype estimate. Not for real operating or safety decisions.",
         # Enough for the website to show where every truck is at any moment.
         "routes": routes,
-        "visit_columns": ["truck", "at_shovel", "arrive", "start", "leave"],
-        "visits": [[v.truck, int(v.at_shovel), round(v.arrive, 2), round(v.start, 2), round(v.leave, 2)] for v in result.visits],
+        "visit_columns": ["truck", "at_shovel", "arrive", "start", "leave", "go"],
+        "visits": [[v.truck, int(v.at_shovel), round(v.arrive, 2), round(v.start, 2), round(v.leave, 2), round(v.go, 2)] for v in result.visits],
     }
 
 

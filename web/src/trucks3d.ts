@@ -6,7 +6,8 @@ import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { liftTowardsEye } from "./lift";
 import { stateAt, type Playback } from "./playback";
 import type { Centre } from "./roads3d";
-import { bodyShape, chassis, HINGE, LENGTH_M, ROCK_BASE, rockShape, TIP_ANGLE } from "./truckmodel";
+import { bodyShape, chassis, HINGE, ROCK_BASE, rockShape, TIP_ANGLE } from "./truckmodel";
+import { LENGTH_M } from "./trucksize";
 
 const DOT_PX = 13;
 const [DOT_FADES_PX, DOT_GONE_PX] = [14, 34]; // how long the truck looks while its dot shrinks away

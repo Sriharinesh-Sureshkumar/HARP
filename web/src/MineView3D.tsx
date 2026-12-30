@@ -16,6 +16,7 @@ import { Assumed, Info } from "./Info";
 import { liftTowardsEye } from "./lift";
 import { waitingCount } from "./MineMapView";
 import type { FleetShow } from "./playback";
+import { addBlast } from "./blast3d";
 import { addMachines } from "./machines3d";
 import { addTrucks, type Trucks3D } from "./trucks3d";
 import { BERM, ruleWidth, TRUCK_WIDTH_M, widthOf } from "./width";
@@ -260,12 +261,14 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
   show.current = fleet;
   const trucks = useRef<Trucks3D | null>(null);
   const machines = useRef<ReturnType<typeof addMachines> | null>(null);
+  const blast = useRef<ReturnType<typeof addBlast> | null>(null);
   const move = useRef(() => {});
   move.current = () => {
     const [now, made] = [show.current, trucks.current];
     if (!stage || !now || !made) return;
     made.update(now.clock.time, stretch);
     machines.current?.update(now.clock.time, stretch);
+    blast.current?.update(now.clock.time, stretch);
     stage.follow(now.picked >= 0 ? made.spot(now.picked) : null);
     stage.draw();
   };
@@ -291,6 +294,25 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
       stage.draw();
     };
   }, [stage, fleet?.sites, fleet?.playback]);
+  useEffect(() => {
+    const at = fleet?.playback.blast;
+    if (!stage || !at) return;
+    // Where there is no ground, one level: the height of the road closest to the blast.
+    let [level, least] = [centre.height, Infinity];
+    for (const road of openRoads(mine))
+      for (const p of road.points) {
+        const away = Math.hypot(p[0]! - at.x, p[1]! - at.y);
+        if (away < least) [least, level] = [away, p[2]!];
+      }
+    const heightOf = (x: number, y: number) => (groundNow.current && heightAt(groundNow.current, x, y)) ?? level;
+    const made = (blast.current = addBlast(stage.world.parent!, fleet.playback, centre, heightOf));
+    move.current();
+    return () => {
+      made.remove();
+      blast.current = null;
+      stage.draw();
+    };
+  }, [stage, fleet?.playback, mesh]);
   useEffect(() => {
     if (!fleet) return;
     trucks.current?.wear(fleet.names, fleet.colours, fleet.picked, fleet.showNames);

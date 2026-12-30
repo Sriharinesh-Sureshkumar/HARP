@@ -5,8 +5,8 @@ import type { FleetResult, MineMap } from "./api";
 import { reachTo } from "./machines3d";
 import { BOOM_M, STICK_M } from "./machinemodel";
 import { buildPlayback, diggingAt, hopperAt, stateAt } from "./playback";
-import { clearOfRoads, dozerAt, draglineAt, drillAt, HOLES, HOPPER_M, patrolAt, planSites, ROAD_TRUCKS, roadTruckAt, TUNNEL_FAR_M, wasteAt } from "./sites";
-import { LENGTH_M } from "./truckmodel";
+import { clearOfRoads, dozerAt, draglineAt, dumpDozerAt, drillAt, HOLES, HOPPER_M, MILL_PAD_M, patrolAt, planSites, ROAD_TRUCKS, roadTruckAt, TUNNEL_FAR_M, wasteAt } from "./sites";
+import { LENGTH_M } from "./trucksize";
 
 // A two-way road 1,000 m east, with the shovel at its west end and a waste dump at the east end.
 const points = [[0, 0, 0], [1000, 0, 0]];
@@ -121,10 +121,28 @@ describe("the crushing plant", () => {
       expect(Math.abs(a.fill - b.fill)).toBeLessThan(0.1);
     }
   });
-  it("draws a stockpile and a tunnel on your own map, but a belt straight into the tunnel on Bingham", () => {
-    expect(planSites(withCrusher, build(), { leaves: "road", dragline: true })).toMatchObject({ plants: [{ leaves: "road", tunnel: {} }], draglines: [{}] });
+  it("draws the whole plant where there is room, with a belt on Bingham and no dragline there", () => {
+    expect(planSites(withCrusher, build(), { leaves: "road", dragline: true })).toMatchObject({ plants: [{ leaves: "road", mill: {}, tunnel: {} }], draglines: [{}] });
     const bingham = { ...withCrusher, ground: "bingham" };
-    expect(planSites(bingham, build(), { leaves: "road", dragline: true })).toMatchObject({ plants: [{ leaves: "belt", tunnel: null }], draglines: [] });
+    expect(planSites(bingham, build(), { leaves: "road", dragline: true })).toMatchObject({ plants: [{ leaves: "belt", mill: {}, tunnel: {} }], draglines: [] });
+  });
+  it("keeps the processing plant off the roads", () => {
+    const { mill } = planSites(withCrusher, build()).plants[0]!;
+    expect(clearOfRoads(withCrusher, mill!.x, mill!.y)).toBeGreaterThanOrEqual(MILL_PAD_M);
+  });
+  it("draws only the crusher and the tunnel where the whole plant does not fit", () => {
+    // Roads all round, 130 m away.
+    const ring = [[870, -130, 0], [1130, -130, 0], [1130, 130, 0], [870, 130, 0], [870, -130, 0]];
+    const tight = { ...withCrusher, roads: [...withCrusher.roads, { ...withCrusher.roads[0]!, id: "ring", points: ring }] };
+    const [plant] = planSites(tight, build()).plants;
+    expect(plant?.mill ?? null).toBeNull();
+  });
+  it("tips well short of the crest, and only rolls rock down when the dozer is there", () => {
+    for (let time = 0; time < 600; time += 0.5) {
+      const now = dumpDozerAt(time, 42);
+      expect(now.along).toBeLessThan(42 - 8);
+      if (now.tumble) expect(now.along).toBeGreaterThan(0);
+    }
   });
   it("leaves room between road trucks", () => {
     for (let time = 0; time < 600; time += 0.5) {

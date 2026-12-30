@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { MineMap, Place } from "./api";
-import { EMPTY, normalCrusher, readFleet } from "./fleet";
+import { EMPTY, normalCrusher, readFleet, SPOT } from "./fleet";
 
 const place = (id: string, kind: Place["kind"]): Place => ({ id, kind, junction: "j" });
 const mine: MineMap = {
@@ -43,3 +43,12 @@ it.each([
 
 it("needs a shovel and somewhere to dump", () =>
   expect(readFleet(EMPTY, { ...mine, places: [place("a", "shovel")] })).toContain("needs a shovel, and a crusher or a dump"));
+
+it("sends a blast only when it is wanted: at the first shovel, a place or a picked spot", () => {
+  const at = { ...mine, junctions: { j: { x: 5, y: 6, height: 0 } } } as MineMap;
+  const read = (blast: Partial<typeof EMPTY.blast>) => readFleet({ ...EMPTY, blast: { ...EMPTY.blast, on: true, ...blast } }, at);
+  expect(readFleet(EMPTY, at)).not.toHaveProperty("blast");
+  expect(read({})).toMatchObject({ blast: { x: 5, y: 6, minute: 240, clear_m: 500, close_before_min: 30, reopen_after_min: 30 } });
+  expect(read({ place: SPOT, spot: [70, -8], minute: "90", clear: "300" })).toMatchObject({ blast: { x: 70, y: -8, minute: 90, clear_m: 300 } });
+  expect(read({ minute: "soon" })).toMatch(/blast/);
+});

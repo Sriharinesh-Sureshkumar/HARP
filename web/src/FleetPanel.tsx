@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 
 import { getFleet, Problem, type FleetResult, type HaulResult, type MineMap, type TripSettings } from "./api";
-import { dumps, haulOf, readFleet, shovels, type FleetText } from "./fleet";
+import { dumps, haulOf, readFleet, shovels, TRUCKS, type FleetText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
+import { Assumed, Info, Section } from "./Info";
 
 const DELAY_MS = 300; // waits for quick changes to finish before asking
 const tonnes = (value: number) => `${Math.round(value).toLocaleString("en")} t`;
@@ -18,6 +19,7 @@ export function FleetForm({ mine, text, onText }: { mine: MineMap; text: FleetTe
   );
   return (
     <div className="fields">
+      <Assumed things={[shovels(mine).some((shovel) => !text.hauls[shovel]) && `${TRUCKS} trucks at each shovel`]} />
       {shovels(mine).map((shovel) => {
         const haul = haulOf(text, mine, shovel);
         const set = (change: Partial<typeof haul>) => onText({ ...text, hauls: { ...text.hauls, [shovel]: { ...haul, ...change } } });
@@ -34,9 +36,17 @@ export function FleetForm({ mine, text, onText }: { mine: MineMap; text: FleetTe
           </fieldset>
         );
       })}
-      <details className="shift">
-        <summary>Shift and dump spots</summary>
-        <div className="pair">
+      <Section title="Shift and dump spots"
+        assumed={[
+          !text.hours.trim() && "an 8 hour shift", !text.availability.trim() && "no breakdowns", !text.utilisation.trim() && "no breaks",
+          [...used].some((dump) => !text.spots[dump]?.trim()) && "one truck dumping at a time",
+        ]}
+        info={<>
+          <p>Availability is the share of trucks not broken down. Broken trucks stay parked all shift.</p>
+          <p>Utilisation is the share of the shift that is worked. It makes the shift shorter.</p>
+          <p>100% for both is the best case.</p>
+        </>}>
+        <div className="pair shift">
           {box("Shift length (h)", text.hours, "8", (hours) => onText({ ...text, hours }))}
           {box("Availability (%)", text.availability, "100", (availability) => onText({ ...text, availability }))}
           {box("Utilisation (%)", text.utilisation, "100", (utilisation) => onText({ ...text, utilisation }))}
@@ -44,18 +54,15 @@ export function FleetForm({ mine, text, onText }: { mine: MineMap; text: FleetTe
             box(`Spots at ${placeName(dump).toLowerCase()}`, text.spots[dump] ?? "", "1",
               (spots) => onText({ ...text, spots: { ...text.spots, [dump]: spots } })))}
         </div>
-        <p className="note">
-          Availability is the share of trucks not broken down. Utilisation is the share of the shift that is worked. 100% is
-          the best case.
-        </p>
-      </details>
+      </Section>
     </div>
   );
 }
 
 /** Asks the server for the shift whenever something changes. problem: something to correct on this page first. */
-export function FleetResults({ mine, text, drive, problem }: {
+export function FleetResults({ mine, text, drive, problem, onResult }: {
   mine: MineMap; text: FleetText; drive: Omit<TripSettings, "start" | "end">; problem: string | null;
+  onResult: (shift: { result: FleetResult; spots: Record<string, number> } | null) => void;
 }) {
   const [result, setResult] = useState<FleetResult | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
@@ -66,10 +73,12 @@ export function FleetResults({ mine, text, drive, problem }: {
   const question = fixFirst ? null : JSON.stringify({ ...drive, ...(fleet as object) });
   const readable = (words: string) => readableNames(words, mine.places.map((place) => place.id));
 
+  useEffect(() => () => onResult(null), []); // no moving trucks once this is off the page
   useEffect(() => {
     setRefused(null);
     if (!question) {
       setResult(null);
+      onResult(null);
       setBusy(false);
       return;
     }
@@ -77,10 +86,14 @@ export function FleetResults({ mine, text, drive, problem }: {
     setBusy(true);
     const timer = setTimeout(() => {
       getFleet(question, stop.signal)
-        .then(setResult)
+        .then((found) => {
+          setResult(found);
+          onResult({ result: found, spots: JSON.parse(question).dump_spots });
+        })
         .catch((error: unknown) => {
           if (stop.signal.aborted) return;
           setResult(null);
+          onResult(null);
           setRefused(error instanceof Problem ? readable(error.message) : "The planning server did not answer. Try again in a moment.");
         })
         .finally(() => stop.signal.aborted || setBusy(false));
@@ -103,7 +116,12 @@ export function FleetResults({ mine, text, drive, problem }: {
       {result && (
         <>
           <div className="route route-fastest">
-            <h2>Moved in the shift</h2>
+            <h2>Moved in the shift <Info about="these results">
+              <p>{result.worked_hours} h worked, with {result.loading.payload_t.toFixed(1)} t in each truck. Only loads dumped before the end count.</p>
+              <p>Fuel uses typical diesel figures, not a test of this engine, so it is shown as a range.</p>
+              <p>Real queues would be longer, because real loading times vary and trucks hold each other up on the road.</p>
+            </Info></h2>
+            <Assumed things={["trucks never slow each other down", "every load takes the same time"]} />
             <p className="time">{tonnes(result.tonnes)}</p>
             <p>{Math.round(result.solid_m3).toLocaleString("en")} m³ of solid rock in {result.trips} trips</p>
             <p>
@@ -113,11 +131,6 @@ export function FleetResults({ mine, text, drive, problem }: {
           </div>
           {[...result.notes, ...result.loading.warnings].map((note) => <p key={note} className="warnings">{readable(note)}</p>)}
           {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} />)}
-          <p className="load">
-            {result.worked_hours} h worked, with {result.loading.payload_t.toFixed(1)} t in each truck.
-            {!text.availability.trim() && !text.utilisation.trim() && " This is a best case, with no breakdowns or breaks."} Trucks do not hold each
-            other up on the road here. In a real mine they do.
-          </p>
         </>
       )}
       {busy && <p className="busy">Simulating the shift…</p>}
@@ -140,7 +153,9 @@ function HaulFacts({ haul, busy }: { haul: HaulResult; busy: number }) {
   ];
   return (
     <div className="load-facts">
-      <h2>{placeName(haul.shovel)} to {placeName(haul.dump).toLowerCase()}</h2>
+      <h2>{placeName(haul.shovel)} to {placeName(haul.dump).toLowerCase()} <Info about="the match factor">
+        Match factor compares trucks with what the shovel can load. Above 1, trucks queue. Below 1, the shovel waits.
+      </Info></h2>
       <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
       <details>
         <summary>Try other numbers of trucks</summary>

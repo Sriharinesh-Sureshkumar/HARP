@@ -142,6 +142,11 @@ export interface HaulResult {
   other_numbers: { working: number; tonnes: number; shovel_busy_percent: number; waiting_percent: number }[];
 }
 
+export interface DrivenRoute {
+  roads: { id: string; forward: boolean }[];
+  points: Point[]; // x, y, height, metres, seconds, kmh
+}
+
 export interface FleetResult {
   loading: Load;
   worked_hours: number;
@@ -152,6 +157,8 @@ export interface FleetResult {
   dump_busy_percent: Record<string, number>;
   notes: string[];
   hauls: HaulResult[];
+  routes: { loaded: DrivenRoute; empty: DrivenRoute }[]; // for each haul
+  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave
 }
 
 /** The API answered, but could not do what was asked. */

@@ -103,6 +103,20 @@ def test_fleet_matches_the_harp_command(capsys):
     assert next(row for row in haul["other_numbers"] if row["working"] == 12)["tonnes"] == data["tonnes"]
 
 
+def test_fleet_sends_what_the_moving_trucks_need():
+    data = client.post("/api/fleet", json=FLEET).json()
+    route, haul = data["routes"][0], data["hauls"][0]
+    loading = data["loading"]
+    drive = haul["round_trip_seconds"] - loading["fixed_seconds"]
+    assert route["loaded"]["points"][-1][4] + route["empty"]["points"][-1][4] == pytest.approx(drive, abs=0.2)
+    assert {v[0] for v in data["visits"]} == set(range(12))
+    first = [v for v in data["visits"] if v[0] == 0][:3]
+    assert [v[1] for v in first] == [1, 0, 1]
+    # It reaches the dump after exactly the loaded drive, and the shovel after exactly the empty one.
+    assert first[1][2] - first[0][4] == pytest.approx(route["loaded"]["points"][-1][4], abs=0.1)
+    assert first[2][2] - first[1][4] == pytest.approx(route["empty"]["points"][-1][4], abs=0.1)
+
+
 def test_fleet_on_your_own_map_with_a_shorter_shift():
     request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL}
     full = client.post("/api/fleet", json=request).json()

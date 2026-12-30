@@ -17,12 +17,13 @@ from typing import Literal
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 import harp
 from harp.checker import check
-from harp.compare import PlanError, compare, fill, find_place, prepare, usual_load
+from harp.compare import PlanError, compare, fill, find_place, prepare, quickest, usual_load
 from harp.fleet import MOST_HAULS, Shift, plan_hauls, run, try_trucks
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
@@ -154,6 +155,7 @@ def problems_answer(status, problems):
 app = FastAPI(title="HARP", version=harp.__version__,
               description="Haul truck route planner. A prototype: not for real operating or safety decisions.")
 app.add_middleware(BodyLimit)
+app.add_middleware(GZipMiddleware, minimum_size=2000, compresslevel=5)  # routes shrink to about a third
 app.add_middleware(CORSMiddleware, allow_origins=WEBSITES, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 
@@ -241,6 +243,8 @@ def fleet(request: FleetRequest):
         trips = [bingham_trip(payload_for(load, filled), *drive_settings(request, load)) if request.map is None
                  else prepare(network, truck, *drive_settings(request, load)) for load in ("loaded", "empty")]
         hauls = plan_hauls(*trips, wanted, shift)
+        routes = [{"loaded": drive_points(trips[0], h.shovel, h.dump), "empty": drive_points(trips[1], h.dump, h.shovel)}
+                  for h in hauls]
     result = run(truck, hauls, filled, shift)
     return {
         "loading": describe_load(filled), "worked_hours": round(shift.seconds / 3600, 3),
@@ -261,7 +265,17 @@ def fleet(request: FleetRequest):
                               for number, other in try_trucks(truck, hauls, filled, shift, i)],
         } for i, ((_, _, trucks), h) in enumerate(zip(wanted, result.hauls))],
         "note": "Prototype estimate. Not for real operating or safety decisions.",
+        # Enough for the website to show where every truck is at any moment.
+        "routes": routes,
+        "visit_columns": ["truck", "at_shovel", "arrive", "start", "leave"],
+        "visits": [[v.truck, int(v.at_shovel), round(v.arrive, 2), round(v.start, 2), round(v.leave, 2)] for v in result.visits],
     }
+
+
+def drive_points(trip, start, end):
+    route, _ = quickest(trip, start, end)
+    return {"roads": [{"id": leg.road, "forward": leg.forward} for leg in route.legs],
+            "points": [[round(v, 2) for v in point] for point in trip.profile(route)]}
 
 
 @contextmanager

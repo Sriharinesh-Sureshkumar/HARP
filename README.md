@@ -62,6 +62,10 @@ It shows tonnes, solid rock, fuel, waiting time and the match factor (above 1, t
 shovel; below 1, the shovel waits for trucks). It also tries other numbers of trucks, to show where
 adding more stops helping. On the website, choose **A shift**.
 
+The website also plays the shift on the flat map and in 3D, at up to 300 times real speed. Click a truck
+to follow it and see its speed and load. Each truck can have its own name and colour, kept in your
+browser. The space between queued trucks is only for drawing.
+
 It is simplified: trucks do not hold each other up on the road, every load takes the same time, and
 nothing breaks down in the middle of a shift.
 

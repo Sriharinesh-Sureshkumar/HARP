@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import type { Corner, MineMap, Place, Plan, Point } from "./api";
 import { bearing, heightsOf, shapeOf } from "./curve";
 import { afterClick, aim, designOf, dragCorner, NORMAL_RADIUS_M, slopeInto, withPoint, type Editing } from "./edit";
+import type { FleetShow } from "./playback";
+import { addTruckDots } from "./trucks2d";
 import { distance, heightColour, heightRange, placeName } from "./format";
 
 interface Props {
@@ -14,6 +16,7 @@ interface Props {
   onCorners: (road: string, corners: Corner[]) => void;
   onMoveJunction: (junction: string, x: number, y: number) => void;
   plan: Plan | null;
+  fleet: FleetShow | null;
   closed: string[];
   start: string;
   end: string;
@@ -30,7 +33,7 @@ const SNAP_PX = 14; // a click this close to a road or junction joins it
 
 const spots = (points: Point[]): L.LatLngTuple[] => points.map((p) => [p[1]!, p[0]!]);
 
-export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJunction, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
+export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJunction, plan, fleet, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   // Leaflet keeps the first click handlers it is given, so they read the newest ones from here.
@@ -106,6 +109,31 @@ export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJu
     draw(plan.fastest.points, "#f7bd16", 5);
     return () => void group.remove();
   }, [plan]);
+
+  const show = useRef(fleet);
+  show.current = fleet;
+  const dots = useRef<ReturnType<typeof addTruckDots> | null>(null);
+
+  // The fleet's routes. The first shovel's is the widest, so that a shared road shows every colour.
+  useEffect(() => {
+    if (!fleet) return;
+    const group = L.layerGroup().addTo(map.current!);
+    fleet.routes.forEach(({ lines, colour }, i) => {
+      for (const line of lines)
+        L.polyline(spots(line), { color: colour, weight: Math.max(3, 9 - 3 * i), opacity: 0.85, pane: "routes", interactive: false }).addTo(group);
+    });
+    return () => void group.remove();
+  }, [fleet?.routes]);
+
+  useEffect(() => {
+    if (!fleet) return;
+    const made = (dots.current = addTruckDots(map.current!, () => show.current!));
+    return () => {
+      made.remove();
+      dots.current = null;
+    };
+  }, [fleet?.playback]);
+  useEffect(() => dots.current?.draw(), [fleet]);
 
   useEffect(() => {
     const group = L.layerGroup().addTo(map.current!);
@@ -271,12 +299,19 @@ function oneWayArrow(points: Point[]): L.Marker {
   });
 }
 
+/** An empty tag beside a place name, which the player fills with the number of trucks waiting. */
+export function waitingCount(place: string): HTMLElement {
+  const tag = document.createElement("em");
+  tag.dataset.waiting = place;
+  return tag;
+}
+
 function placeIcon(place: Place, role: string | null): L.DivIcon {
   const box = document.createElement("div");
   box.className = `place${role ? " place-used" : ""}`;
   const label = document.createElement("span");
   // textContent, never HTML: names may one day come from a user's own map.
   label.textContent = role ? `${role}: ${placeName(place.id)}` : placeName(place.id);
-  box.append(label);
+  box.append(label, waitingCount(place.id));
   return L.divIcon({ html: box, className: "place-anchor", iconSize: [0, 0] });
 }

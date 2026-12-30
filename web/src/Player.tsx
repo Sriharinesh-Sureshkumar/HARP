@@ -1,0 +1,134 @@
+import { useEffect, useRef, useState } from "react";
+
+import { clockText, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
+import { placeName } from "./format";
+import { Assumed, Info } from "./Info";
+
+const REDRAW_MS = 120; // words change this often while playing. Trucks move in every picture
+
+/** Draws a component again as the clock runs, but not for every picture. */
+function useClock(clock: Clock): void {
+  const [, again] = useState(0);
+  useEffect(() => {
+    let last = 0;
+    return clock.listen(() => {
+      const now = performance.now();
+      if (clock.playing && now - last < REDRAW_MS) return;
+      last = now;
+      again((n) => n + 1);
+    });
+  }, [clock]);
+}
+
+export function Player({ show, onShowNames }: { show: FleetShow; onShowNames: (on: boolean) => void }) {
+  const { clock, playback } = show;
+  useClock(clock);
+  const bar = useRef<HTMLDivElement>(null);
+
+  // The place names on both maps have an empty tag each. They are made outside React, so fill them by hand.
+  useEffect(() => {
+    const fill = () => {
+      const waiting = queues(playback, clock.time);
+      for (const tag of document.querySelectorAll<HTMLElement>("[data-waiting]")) {
+        const count = waiting.get(tag.dataset.waiting!) ?? 0;
+        const words = count ? `${count} waiting` : "";
+        if (tag.textContent !== words) tag.textContent = words;
+      }
+    };
+    const timer = setInterval(fill, 200);
+    fill();
+    return () => {
+      clearInterval(timer);
+      document.querySelectorAll<HTMLElement>("[data-waiting]").forEach((tag) => { tag.textContent = ""; });
+    };
+  }, [playback, clock]);
+
+  return (
+    <div ref={bar} className="player" role="group" aria-label="Shift playback">
+      <button className="main-button" onClick={() => (clock.playing ? clock.pause() : clock.play())}>{clock.playing ? "Pause" : "Play"}</button>
+      <span className="player-time">{clockText(clock.time)}</span>
+      <input type="range" min={0} max={clock.end} step={1} value={clock.time} aria-label="Time in the shift" aria-valuetext={clockText(clock.time)}
+        onChange={(event) => clock.goTo(Number(event.target.value))} />
+      <fieldset className="choices">
+        <legend className="hidden">Speed</legend>
+        {SPEEDS.map((speed) => (
+          <label key={speed}>
+            <input type="radio" name="speed" checked={clock.speed === speed} onChange={() => clock.setSpeed(speed)} />
+            <span>{speed}×</span>
+          </label>
+        ))}
+      </fieldset>
+      <label className="tick">
+        <input type="checkbox" checked={show.showNames} onChange={(event) => onShowNames(event.target.checked)} />
+        Names
+      </label>
+      <Info about="the moving trucks">
+        <p>A dot with a white centre is an empty truck. Zoom in on the 3D view to see trucks at true size. Click a truck to follow it.</p>
+        <p>Times come from the simulation. The gaps between queued trucks are only for drawing, and some mines drive on the left.</p>
+        <p>Trucks do not slow each other down, so they can pass through each other. In a real mine they queue on the road too.</p>
+      </Info>
+      <Assumed things={["trucks keep right", "the space between queued trucks"]} />
+    </div>
+  );
+}
+
+/** The truck being followed: what it is doing now, and its name and colour. */
+export function TruckCard({ show, onLook }: { show: FleetShow; onLook: (truck: string, look: Look) => void }) {
+  const { playback, clock, picked } = show;
+  useClock(clock);
+  const truck = playback.trucks[picked];
+  if (!truck) return null;
+  const { doing, kmh, fill, trips } = stateAt(truck, clock.time, playback.timing);
+  const haul = playback.hauls[truck.haul]!;
+  return (
+    <aside className="details truck-card" aria-label="Followed truck">
+      <h2><i className="swatch" style={{ background: show.colours[picked] }} />{show.names[picked]}</h2>
+      <p>{placeName(haul.shovel)} to {placeName(haul.dump).toLowerCase()}</p>
+      <dl>
+        <div><dt>Now</dt><dd>{doing}</dd></div>
+        <div><dt>Speed</dt><dd>{Math.round(kmh)} km/h</dd></div>
+        <div><dt>Load</dt><dd>{(fill * playback.timing.payload).toFixed(1)} t</dd></div>
+        <div><dt>Trips done</dt><dd>{trips}</dd></div>
+      </dl>
+      <LookBoxes name={show.names[picked]!} usual={truck.name} colour={show.colours[picked]!} onLook={(look) => onLook(truck.id, look)} />
+      <button className="quiet-button" onClick={() => show.onPick(-1)}>Stop following</button>
+    </aside>
+  );
+}
+
+function LookBoxes({ name, usual, colour, onLook }: { name: string; usual: string; colour: string; onLook: (look: Look) => void }) {
+  return (
+    <span className="look">
+      <input type="color" value={colour} aria-label={`Colour of ${name}`} onChange={(event) => onLook({ colour: event.target.value })} />
+      <input value={name === usual ? "" : name} placeholder={usual} maxLength={24} aria-label={`Name of ${usual}`} onChange={(event) => onLook({ name: event.target.value })} />
+    </span>
+  );
+}
+
+/** Every truck's name and colour. */
+export function TruckList({ show, looks, onLook, onReset }: {
+  show: FleetShow; looks: Looks; onLook: (truck: string, look: Look) => void; onReset: () => void;
+}) {
+  return (
+    <div className="section">
+      <details>
+        <summary><span className="section-title">Truck names and colours</span></summary>
+        <ul className="truck-list">
+          {show.playback.trucks.map((truck, i) => (
+            <li key={truck.id}>
+              <LookBoxes name={looks[truck.id]?.name ?? truck.name} usual={truck.name} colour={show.colours[i]!} onLook={(look) => onLook(truck.id, look)} />
+              <button className="quiet-button" onClick={() => show.onPick(i === show.picked ? -1 : i)}>
+                {i === show.picked ? "Stop" : "Follow"}<span className="hidden"> {show.names[i]}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {Object.keys(looks).length > 0 && <button className="quiet-button" onClick={onReset}>Use the normal names and colours</button>}
+      </details>
+      <Info about="truck names and colours">
+        The letter is the truck's shovel: A for the first one on the map. Trucks of one shovel share a colour until you change
+        it. Your names and colours are kept in this browser only.
+      </Info>
+    </div>
+  );
+}

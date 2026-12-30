@@ -1,3 +1,4 @@
+import { Section } from "./Info";
 import { FILL, isNumber, LOAD_TIME, LOADER, PASS_TIME, PASSES, ROCK, TIMES, type LoadingText } from "./loading";
 
 const BLASTING = [["Well", FILL.well], ["Average", FILL.average], ["Poor", FILL.poor]] as const;
@@ -14,10 +15,19 @@ export function LoadingPanel({ text, wholeTime, onText, onWholeTime }: {
       {!isNumber(text[name]) && <span className="field-error">Enter a number.</span>}
     </label>
   );
+  const blank = (name: keyof LoadingText) => !text[name]?.trim();
   const fill = text.fill_percent?.trim() ? Number(text.fill_percent) : FILL.average;
   return (
-    <details>
-      <summary>Rock and loading</summary>
+    <Section title="Rock and loading"
+      assumed={[
+        (blank("solid_density") || blank("swell_percent")) && "the rock type", blank("bucket_m3") && "the bucket size",
+        !wholeTime && blank("pass_seconds") && "the time for each pass",
+      ]}
+      info={<>
+        <p>The rock is crushed stone from a Caterpillar table. The loader is a {LOADER}, which Caterpillar matches to this truck.</p>
+        <p>The times to get in place and dump were measured on a Cat 785, a bigger truck.</p>
+        <p>Swell is how much bigger rock gets when it is blasted. Bucket fill is how full each bucket is.</p>
+      </>}>
       <div className="fields rock">
         <fieldset className="choices">
           <legend>Blasting</legend>
@@ -46,11 +56,7 @@ export function LoadingPanel({ text, wholeTime, onText, onWholeTime }: {
           {box(wholeTime ? LOAD_TIME : PASS_TIME)}
           {TIMES.map(box)}
         </div>
-        <p className="note">
-          Example values: crushed stone, a {LOADER} loader with an assumed bucket, and times measured on a Cat 785, a bigger
-          truck. The time for each pass is assumed.
-        </p>
       </div>
-    </details>
+    </Section>
   );
 }

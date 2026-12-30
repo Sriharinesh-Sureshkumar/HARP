@@ -1,0 +1,119 @@
+// Draws the moving trucks as dots on the flat map, on one canvas above it.
+
+import type L from "leaflet";
+
+import { stateAt, type FleetShow } from "./playback";
+
+const DOT_PX = 6.5; // radius
+const TRUCK_M = 5.4; // half a truck's length: zoomed in, a dot is as big as its truck
+const CLICK_PX = 14;
+
+export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => void; remove: () => void } {
+  const box = map.getContainer();
+  const canvas = document.createElement("canvas");
+  canvas.className = "truck-dots";
+  box.append(canvas);
+  const pen = canvas.getContext("2d")!;
+  let spots: [number, number][] = [];
+  let hidden = false;
+  let moving = false;
+
+  const draw = () => {
+    const { playback, clock, names, colours, picked, showNames } = show();
+    const [wide, high, sharp] = [box.clientWidth, box.clientHeight, window.devicePixelRatio || 1];
+    if (canvas.width !== Math.round(wide * sharp) || canvas.height !== Math.round(high * sharp)) {
+      canvas.width = Math.round(wide * sharp);
+      canvas.height = Math.round(high * sharp);
+    }
+    const states = playback.trucks.map((truck) => stateAt(truck, clock.time, playback.timing));
+    const followed = states[picked];
+    if (followed && !hidden && !moving) {
+      const at = map.latLngToContainerPoint([followed.y, followed.x]);
+      const step: [number, number] = [Math.round(at.x - wide / 2), Math.round(at.y - high / 2)];
+      moving = true; // moving the map asks for another drawing, which must not move it again
+      if (step[0] || step[1]) map.panBy(step, { animate: false });
+      moving = false;
+    }
+    pen.setTransform(sharp, 0, 0, sharp, 0, 0);
+    pen.clearRect(0, 0, wide, high);
+    if (hidden) return;
+    const radius = Math.max(DOT_PX, TRUCK_M * 2 ** map.getZoom());
+    spots = states.map((s) => {
+      const at = map.latLngToContainerPoint([s.y, s.x]);
+      return [at.x, at.y];
+    });
+    pen.font = "600 12px Bahnschrift, 'DIN Alternate', 'Segoe UI', sans-serif";
+    pen.textAlign = "center";
+    const order = states.map((_, i) => i).filter((i) => i !== picked);
+    if (followed) order.push(picked); // on top
+    for (const i of order) {
+      const [x, y] = spots[i]!;
+      const r = i === picked ? radius * 1.4 : radius;
+      if (x < -50 || y < -50 || x > wide + 50 || y > high + 50) continue;
+      pen.beginPath();
+      pen.arc(x, y, r, 0, 2 * Math.PI);
+      pen.fillStyle = colours[i]!;
+      pen.fill();
+      pen.lineWidth = 1.8;
+      pen.strokeStyle = "#1f2b33";
+      pen.stroke();
+      if (states[i]!.fill < 0.5) {
+        pen.beginPath();
+        pen.arc(x, y, r * 0.42, 0, 2 * Math.PI);
+        pen.fillStyle = "#ffffff";
+        pen.fill();
+      }
+      if (showNames || i === picked) {
+        pen.lineWidth = 4;
+        pen.strokeStyle = "rgb(246 248 247 / 0.95)";
+        pen.strokeText(names[i]!, x, y - r - 5);
+        pen.fillStyle = "#1f2b33";
+        pen.fillText(names[i]!, x, y - r - 5);
+      }
+    }
+  };
+
+  // Clicks on a truck are taken before the map sees them. Buttons on the map still work.
+  let from = [0, 0];
+  const down = (event: PointerEvent) => { from = [event.clientX, event.clientY]; };
+  const click = (event: MouseEvent) => {
+    if ((event.target as Element).closest(".leaflet-control") || Math.hypot(event.clientX - from[0]!, event.clientY - from[1]!) > 5) return;
+    const frame = box.getBoundingClientRect();
+    const [x, y] = [event.clientX - frame.left, event.clientY - frame.top];
+    let best = -1;
+    let least = CLICK_PX;
+    spots.forEach(([a, b], i) => {
+      const gap = Math.hypot(a - x, b - y);
+      if (gap <= least) [best, least] = [i, gap];
+    });
+    if (best < 0) return;
+    event.stopPropagation();
+    show().onPick(best);
+  };
+  box.addEventListener("pointerdown", down, true);
+  box.addEventListener("click", click, true);
+  // While Leaflet stretches the picture to zoom, dots would be in the wrong place.
+  const zoomStart = () => {
+    hidden = true;
+    draw();
+  };
+  const zoomEnd = () => {
+    hidden = false;
+    draw();
+  };
+  const moved = () => { if (!moving) draw(); };
+  const dragged = () => show().onPick(-1); // moving the map by hand stops following
+  map.on("zoomstart", zoomStart).on("zoomend", zoomEnd).on("move resize", moved).on("dragstart", dragged);
+  const stop = show().clock.listen(draw);
+  draw();
+  return {
+    draw,
+    remove: () => {
+      stop();
+      map.off("zoomstart", zoomStart).off("zoomend", zoomEnd).off("move resize", moved).off("dragstart", dragged);
+      box.removeEventListener("pointerdown", down, true);
+      box.removeEventListener("click", click, true);
+      canvas.remove();
+    },
+  };
+}

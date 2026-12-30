@@ -1,0 +1,374 @@
+// Where every truck is at any moment of a simulated shift. harp/fleet.py has already worked out when
+// each truck arrives, starts and leaves. This only looks those times up, so it can jump to any moment.
+//
+// Two things are for drawing only and change no result: queued trucks stand one behind the other on
+// the road, and trucks keep to one side of a two-way road.
+
+import truckData from "../../harp/data/cat_777.json";
+import type { FleetResult, MineMap, Point } from "./api";
+import { ruleWidth, widthOf } from "./width";
+
+const QUEUE_GAP_M = truckData.size.length_m + 3; // assumed: from one truck's nose to the next one's
+const SPOT_GAP_M = truckData.size.operating_width_m + 2; // assumed: between trucks dumping side by side
+const MOVE_UP_S = 8; // assumed: time to roll forward one place in a queue
+const REACH_M = 4; // the truck points from this far behind its middle to this far in front
+
+/** Row numbers in a visit from the server. */
+const [TRUCK, AT_SHOVEL, ARRIVE, START, LEAVE] = [0, 1, 2, 3, 4];
+
+/** A route moved to the driving side, with what is needed to look up a time or a distance. */
+export interface Lane {
+  points: number[][]; // x, y, height on the driving side
+  metres: number[];
+  seconds: number[];
+  kmh: number[];
+  length: number;
+}
+
+interface Stop { // a shovel or a dump: all visits in the order they are served
+  arrive: number[];
+  start: number[];
+  leave: number[];
+  spots: number;
+}
+
+interface Visit {
+  atShovel: boolean;
+  arrive: number;
+  start: number;
+  leave: number;
+  stop: Stop;
+  order: number; // its place in the stop's lists
+}
+
+export interface Truck {
+  id: string; // stays the same when other shovels get more or fewer trucks
+  name: string;
+  haul: number;
+  visits: Visit[];
+  loaded: Lane;
+  empty: Lane;
+}
+
+export interface Playback {
+  trucks: Truck[];
+  seconds: number;
+  timing: Timing;
+  hauls: { shovel: string; dump: string }[];
+}
+
+interface Timing {
+  toLoad: number;
+  load: number;
+  toDump: number;
+  dump: number;
+  passes: number;
+  payload: number;
+}
+
+export type Doing = "waiting to load" | "getting in place to load" | "loading" | "driving loaded" | "waiting to dump" | "getting in place to dump" | "dumping" | "driving empty";
+
+export interface State {
+  x: number;
+  y: number;
+  height: number;
+  east: number; // which way the nose points. Its length is 1
+  north: number;
+  climb: number; // metres up for each metre ahead
+  kmh: number;
+  fill: number; // 0 empty, 1 full
+  tip: number; // 0 body down, 1 fully raised
+  doing: Doing;
+  trips: number; // loads dumped so far
+}
+
+/** How many numbers in a sorted list are at or below a value. */
+export function countUpTo(list: number[], value: number): number {
+  let [low, high] = [0, list.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (list[middle]! <= value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+const clamp = (value: number, low = 0, high = 1) => Math.max(low, Math.min(high, value));
+
+/** The letter for a shovel: A to Z, then AA. */
+export const letter = (index: number): string => (index < 26 ? "" : letter(Math.floor(index / 26) - 1)) + String.fromCharCode(65 + (index % 26));
+
+type RouteOnMap = FleetResult["routes"][number]["loaded"];
+
+/** Moves a route to the right-hand lane on two-way roads. One-way roads are driven in the middle. */
+export function laneOf(route: RouteOnMap, mine: MineMap): Lane {
+  const line = route.points.filter((p, i) => i === 0 || Math.hypot(p[0]! - route.points[i - 1]![0]!, p[1]! - route.points[i - 1]![1]!) > 1e-6);
+  const roads = new Map(mine.roads.map((road) => [road.id, road]));
+  const ends: number[] = []; // metres along the route where each road ends
+  const sides: number[] = [];
+  let sum = 0;
+  for (const { id } of route.roads) {
+    const road = roads.get(id);
+    if (!road) continue;
+    for (let i = 1; i < road.points.length; i++) {
+      const [a, b] = [road.points[i - 1]!, road.points[i]!];
+      sum += Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!);
+    }
+    ends.push(sum);
+    sides.push(road.one_way ? 0 : Math.max(0, Math.min(widthOf(road) / 4, ruleWidth(false) / 4)));
+  }
+  const length = line.at(-1)?.[3] ?? 0;
+  const points = line.map((p, i): number[] => {
+    const [a, b] = [line[Math.max(0, i - 1)]!, line[Math.min(line.length - 1, i + 1)]!];
+    const [dx, dy] = [b[0]! - a[0]!, b[1]! - a[1]!];
+    const size = Math.hypot(dx, dy);
+    const side = sides[Math.min(sides.length - 1, countUpTo(ends, (p[3]! / (length || 1)) * sum))] ?? 0;
+    return size ? [p[0]! + (dy / size) * side, p[1]! - (dx / size) * side, p[2]!] : [p[0]!, p[1]!, p[2]!];
+  });
+  const column = (k: number) => line.map((p: Point) => p[k]!);
+  return { points, metres: column(3), seconds: column(4), kmh: column(5), length };
+}
+
+/** The spot a distance along a lane. */
+function spotAt(lane: Lane, metres: number): [number, number, number] {
+  const { points } = lane;
+  if (points.length < 2) return (points[0] ?? [0, 0, 0]) as [number, number, number];
+  const i = clamp(countUpTo(lane.metres, metres), 1, points.length - 1);
+  const [a, b] = [points[i - 1]!, points[i]!];
+  const t = clamp((metres - lane.metres[i - 1]!) / (lane.metres[i]! - lane.metres[i - 1]! || 1));
+  return [a[0]! + (b[0]! - a[0]!) * t, a[1]! + (b[1]! - a[1]!) * t, a[2]! + (b[2]! - a[2]!) * t];
+}
+
+/** Metres driven and speed after some seconds. Between points the truck speeds up or slows down smoothly. */
+export function drivenAt(lane: Lane, seconds: number): { metres: number; kmh: number } {
+  const last = lane.metres.length - 1;
+  if (last < 1) return { metres: 0, kmh: 0 };
+  const i = clamp(countUpTo(lane.seconds, seconds), 1, last);
+  const time = lane.seconds[i]! - lane.seconds[i - 1]!;
+  const t = clamp((seconds - lane.seconds[i - 1]!) / (time || 1));
+  const [m0, m1, v0, v1] = [lane.metres[i - 1]!, lane.metres[i]!, lane.kmh[i - 1]!, lane.kmh[i]!];
+  const metres = (2 * t ** 3 - 3 * t ** 2 + 1) * m0 + (t ** 3 - 2 * t ** 2 + t) * time * (v0 / 3.6)
+    + (3 * t ** 2 - 2 * t ** 3) * m1 + (t ** 3 - t ** 2) * time * (v1 / 3.6);
+  return { metres: clamp(metres, m0, m1), kmh: v0 + (v1 - v0) * t };
+}
+
+export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<string, number>): Playback {
+  const lanes = result.routes.map((route) => ({ loaded: laneOf(route.loaded, mine), empty: laneOf(route.empty, mine) }));
+  const stops = new Map<string, Stop>();
+  const trucks: Truck[] = [];
+  // Letters follow the shovels on the map, so A stays A when another shovel gets no trucks.
+  const shovels = mine.places.filter((place) => place.kind === "shovel").map((place) => place.id);
+  result.hauls.forEach((haul, h) => {
+    for (let k = 1; k <= haul.working; k++)
+      trucks.push({ id: `${haul.shovel}:${k}`, name: `${letter(Math.max(0, shovels.indexOf(haul.shovel)))}${k}`, haul: h, visits: [], ...lanes[h]! });
+  });
+  for (const row of result.visits) {
+    const truck = trucks[row[TRUCK]!]!;
+    const haul = result.hauls[truck.haul]!;
+    const atShovel = row[AT_SHOVEL] === 1;
+    const place = atShovel ? haul.shovel : haul.dump;
+    let stop = stops.get(place);
+    if (!stop) stops.set(place, (stop = { arrive: [], start: [], leave: [], spots: atShovel ? 1 : spots[place] ?? 1 }));
+    const [arrive, start, leave] = [row[ARRIVE]!, row[START]!, row[LEAVE]!];
+    truck.visits.push({ atShovel, arrive, start, leave, stop, order: stop.arrive.length });
+    stop.arrive.push(arrive);
+    stop.start.push(start);
+    stop.leave.push(leave);
+  }
+  const { to_load_seconds: toLoad, load_seconds: load, to_dump_seconds: toDump, dump_seconds: dump, passes, payload_t: payload } = result.loading;
+  return { trucks, seconds: result.worked_hours * 3600, timing: { toLoad, load, toDump, dump, passes, payload }, hauls: result.hauls };
+}
+
+/** Trucks waiting at a stop, not counting those being served. */
+const waitingAt = (stop: Stop, time: number) => countUpTo(stop.arrive, time) - countUpTo(stop.start, time);
+
+/** Just after a truck leaves, the ones behind are still rolling forward. This many metres are left. */
+function rollingUp(stop: Stop, time: number): number {
+  const left = countUpTo(stop.leave, time);
+  const last = left ? stop.leave[left - 1]! : -Infinity;
+  return QUEUE_GAP_M * clamp(1 - (time - last) / MOVE_UP_S);
+}
+
+export function stateAt(truck: Truck, time: number, timing: Timing): State {
+  const { visits } = truck;
+  let [low, high] = [0, visits.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (visits[middle]!.arrive <= time) low = middle + 1;
+    else high = middle;
+  }
+  const index = Math.max(0, low - 1);
+  const visit = visits[index];
+  const trips = visits.reduce((sum, v, i) => sum + (i <= index && !v.atShovel && v.leave <= time ? 1 : 0), 0);
+  if (!visit) return { x: 0, y: 0, height: 0, east: 1, north: 0, climb: 0, kmh: 0, fill: 0, tip: 0, doing: "waiting to load", trips };
+  const { atShovel, stop } = visit;
+
+  if (time >= visit.leave) {
+    const lane = atShovel ? truck.loaded : truck.empty;
+    const { metres, kmh } = drivenAt(lane, time - visit.leave);
+    // Stop behind the trucks that are already waiting at the other end.
+    const next = nextStop(truck, index);
+    let free = lane.length;
+    if (next && lane.length - metres < QUEUE_GAP_M * 60) {
+      const served = countUpTo(next.start, time) - countUpTo(next.leave, time);
+      const places = waitingAt(next, time) + (served >= next.spots ? 1 : 0);
+      free = Math.max(0, lane.length - places * QUEUE_GAP_M - rollingUp(next, time));
+    }
+    const held = metres > free;
+    return { ...placed(lane, Math.min(metres, free)), kmh: held ? 0 : kmh, fill: atShovel ? 1 : 0, tip: 0, doing: atShovel ? "driving loaded" : "driving empty", trips };
+  }
+
+  const inbound = atShovel ? truck.empty : truck.loaded;
+  const full = atShovel ? 0 : 1;
+  if (time < visit.start) {
+    const place = visit.order - countUpTo(stop.start, time) + 1;
+    const back = place * QUEUE_GAP_M + rollingUp(stop, time);
+    return { ...placed(inbound, Math.max(0, inbound.length - back)), kmh: 0, fill: full, tip: 0, doing: atShovel ? "waiting to load" : "waiting to dump", trips };
+  }
+
+  // Being served. It turns round while getting in place, so that it can drive away forwards.
+  const [inPlace, work] = atShovel ? [timing.toLoad, timing.load] : [timing.toDump, timing.dump];
+  const since = time - visit.start;
+  const here = placed(inbound, Math.max(0, inbound.length - rollingUp(stop, time)));
+  const away = placed(atShovel ? truck.loaded : truck.empty, 0);
+  const turn = inPlace ? clamp(since / inPlace) : 1;
+  const [from, to] = [Math.atan2(here.north, here.east), Math.atan2(away.north, away.east)];
+  const angle = from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * turn;
+  const beside = (visit.order % stop.spots) * SPOT_GAP_M;
+  const spot = {
+    x: here.x + (away.x - here.x) * turn + here.north * beside, y: here.y + (away.y - here.y) * turn - here.east * beside,
+    height: here.height + (away.height - here.height) * turn, east: Math.cos(angle), north: Math.sin(angle), climb: 0, kmh: 0, trips,
+  };
+  if (since < inPlace) return { ...spot, fill: full, tip: 0, doing: atShovel ? "getting in place to load" : "getting in place to dump" };
+  const done = work ? clamp((since - inPlace) / work) : 1;
+  if (atShovel) return { ...spot, fill: Math.floor(done * timing.passes + 1e-9) / timing.passes, tip: 0, doing: "loading" }; // one bucket at a time
+  return { ...spot, fill: clamp(1 - (done - 0.2) / 0.4), tip: Math.min(clamp(done / 0.35), clamp((1 - done) / 0.25)), doing: "dumping" };
+}
+
+/** The stop a truck drives to after a visit. */
+function nextStop(truck: Truck, index: number): Stop | undefined {
+  const after = truck.visits[index + 1] ?? truck.visits[index - 1]; // the last drive goes back to where it came from
+  return after?.stop;
+}
+
+function placed(lane: Lane, metres: number): Pick<State, "x" | "y" | "height" | "east" | "north" | "climb"> {
+  const [back, front] = [spotAt(lane, Math.max(0, metres - REACH_M)), spotAt(lane, Math.min(lane.length, metres + REACH_M))];
+  const [dx, dy] = [front[0] - back[0], front[1] - back[1]];
+  const size = Math.hypot(dx, dy);
+  const [x, y, height] = spotAt(lane, metres);
+  return size ? { x, y, height, east: dx / size, north: dy / size, climb: (front[2] - back[2]) / size } : { x, y, height, east: 1, north: 0, climb: 0 };
+}
+
+/** Trucks waiting at each shovel and dump. */
+export function queues(playback: Playback, time: number): Map<string, number> {
+  const found = new Map<string, number>();
+  const seen = new Set<Stop>();
+  for (const truck of playback.trucks)
+    for (const visit of truck.visits.slice(0, 2)) {
+      if (seen.has(visit.stop)) continue;
+      seen.add(visit.stop);
+      const { shovel, dump } = playback.hauls[truck.haul]!;
+      found.set(visit.atShovel ? shovel : dump, waitingAt(visit.stop, time));
+    }
+  return found;
+}
+
+export const SPEEDS = [1, 10, 60, 300];
+const LONGEST_FRAME_S = 0.1; // after a pause, such as a hidden tab, time does not leap ahead
+
+/** The time shown. It lives outside React, because it changes with every picture. */
+export class Clock {
+  time = 0;
+  end = 0;
+  speed = 60;
+  playing = false;
+  private listeners = new Set<() => void>();
+  private frame = 0;
+  private last = 0;
+
+  /** Calls back whenever the time, speed or play state changes. Returns how to stop. */
+  listen(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  /** Moves on by real seconds. Stops at the end. */
+  advance(realSeconds: number): void {
+    this.time = Math.min(this.end, this.time + Math.min(LONGEST_FRAME_S, realSeconds) * this.speed);
+    if (this.time >= this.end) this.playing = false;
+    this.tell();
+  }
+
+  play(): void {
+    if (this.playing || !this.end) return;
+    if (this.time >= this.end) this.time = 0;
+    this.playing = true;
+    this.last = performance.now();
+    const step = (now: number) => {
+      if (!this.playing) return;
+      this.advance(Math.max(0, now - this.last) / 1000);
+      this.last = now;
+      if (this.playing) this.frame = requestAnimationFrame(step);
+    };
+    this.frame = requestAnimationFrame(step);
+    this.tell();
+  }
+
+  pause(): void {
+    this.playing = false;
+    cancelAnimationFrame(this.frame);
+    this.tell();
+  }
+
+  goTo(time: number): void {
+    this.time = clamp(time, 0, this.end);
+    this.tell();
+  }
+
+  setSpeed(speed: number): void {
+    this.speed = speed;
+    this.tell();
+  }
+
+  setEnd(end: number): void {
+    this.end = end;
+    this.goTo(this.time);
+  }
+
+  private tell(): void {
+    this.listeners.forEach((listener) => listener());
+  }
+}
+
+/** 02:05:09 */
+export const clockText = (seconds: number): string =>
+  [seconds / 3600, (seconds / 60) % 60, seconds % 60].map((part) => String(Math.floor(part)).padStart(2, "0")).join(":");
+
+/** Colours that stand out from the roads. One for each shovel until the user picks others. */
+export const COLOURS = ["#f7bd16", "#2b7de9", "#d6408f", "#2a9d5c", "#e8702a", "#7a52cc", "#12a5a5", "#8a5a3c"];
+
+/** What the user changed about a truck. */
+export interface Look {
+  name?: string;
+  colour?: string;
+}
+export type Looks = Record<string, Look>; // by truck id
+
+export const lookOf = (truck: Truck, looks: Looks, hauls: Playback["hauls"], shovels: string[]): Required<Look> => ({
+  name: looks[truck.id]?.name?.trim() || truck.name,
+  colour: looks[truck.id]?.colour ?? colourOf(hauls[truck.haul]!.shovel, shovels),
+});
+
+export const colourOf = (shovel: string, shovels: string[]) => COLOURS[Math.max(0, shovels.indexOf(shovel)) % COLOURS.length]!;
+
+/** Everything the two maps need to show a shift. Lists are in the order of playback.trucks. */
+export interface FleetShow {
+  playback: Playback;
+  clock: Clock;
+  names: string[];
+  colours: string[];
+  routes: { lines: Point[][]; colour: string }[]; // for each shovel
+  picked: number; // the truck being followed, or -1
+  showNames: boolean;
+  onPick: (truck: number) => void;
+}

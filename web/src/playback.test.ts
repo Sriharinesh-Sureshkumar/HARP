@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+
+import type { FleetResult, MineMap } from "./api";
+import { buildPlayback, Clock, clockText, countUpTo, drivenAt, laneOf, letter, lookOf, queues, stateAt } from "./playback";
+import { ruleWidth } from "./width";
+
+// A straight road 1,000 m east. Loaded trucks take 100 s and empty trucks 50 s.
+const there = [[0, 0, 0, 0, 0, 36], [500, 0, 50, 500, 50, 36], [1000, 0, 100, 1000, 100, 36]];
+const back = [[1000, 0, 100, 0, 0, 72], [0, 0, 0, 1000, 50, 72]];
+const mine: MineMap = {
+  name: "m", junctions: {}, places: [{ id: "s", kind: "shovel", junction: "a" }, { id: "d", kind: "dump", junction: "b" }],
+  roads: [{ id: "r", name: null, from: "a", to: "b", one_way: true, surface: "B", blocked: null, points: [[0, 0, 0], [1000, 0, 100]] }],
+};
+const roads = [{ id: "r", forward: true }];
+// Two trucks. 10 s in place + 40 s loading in 4 passes, then 10 s in place + 20 s dumping.
+const result = {
+  loading: { passes: 4, payload_t: 80, to_load_seconds: 10, load_seconds: 40, to_dump_seconds: 10, dump_seconds: 20 },
+  worked_hours: 0.1, hauls: [{ shovel: "s", dump: "d", working: 2 }],
+  routes: [{ loaded: { roads, points: there }, empty: { roads, points: back } }],
+  visits: [[0, 1, 0, 0, 50], [1, 1, 0, 50, 100], [0, 0, 150, 150, 180], [1, 0, 200, 200, 230], [0, 1, 230, 230, 280], [1, 1, 280, 280, 330]],
+} as unknown as FleetResult;
+const show = buildPlayback(result, mine, {});
+const at = (truck: number, time: number) => stateAt(show.trucks[truck]!, time, show.timing);
+
+describe("where a truck is", () => {
+  it("follows the simulation's own times", () => {
+    expect([5, 30, 100, 155, 170, 200, 235].map((time) => at(0, time).doing)).toEqual([
+      "getting in place to load", "loading", "driving loaded", "getting in place to dump", "dumping", "driving empty", "getting in place to load"]);
+    expect(at(1, 20).doing).toBe("waiting to load");
+  });
+  it("drives along the route at the right moment", () => {
+    expect(at(0, 100)).toMatchObject({ kmh: 36, fill: 1, east: 1 });
+    expect(at(0, 100).x).toBeCloseTo(500);
+    expect(at(0, 100).height).toBeCloseTo(50);
+    expect(at(0, 205).east).toBe(-1);
+    expect(at(0, 205).x).toBeCloseTo(500);
+  });
+  it("fills one bucket at a time, and tips while dumping", () => {
+    expect([12, 21, 31, 41, 49.9].map((time) => at(0, time).fill)).toEqual([0, 0.25, 0.5, 0.75, 0.75]);
+    expect(at(0, 169)).toMatchObject({ tip: 1 });
+    expect(at(0, 179.9).tip).toBeLessThan(0.1);
+    expect(at(0, 179.9).fill).toBe(0);
+  });
+  it("counts a trip only when the dumping has ended", () => {
+    expect([at(0, 179).trips, at(0, 180).trips]).toEqual([0, 1]);
+  });
+  it("lines queued trucks up on the road they came by, then rolls them forward", () => {
+    const waiting = at(1, 20);
+    expect(waiting.x).toBeCloseTo(13.758); // one truck length and a gap behind the shovel, at x = 0
+    expect(at(1, 54).x).toBeGreaterThan(0);
+    expect(at(1, 54).x).toBeLessThan(waiting.x);
+    expect(at(1, 59).x).toBeCloseTo(0);
+  });
+  it("never jumps, not even at the ends of a drive or a queue", () => {
+    for (const truck of [0, 1])
+      for (let time = 0; time < 360; time += 0.1) {
+        const [a, b] = [at(truck, time), at(truck, time + 0.1)];
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(4); // 72 km/h is 2 m in 0.1 s
+      }
+  });
+  it("counts the trucks waiting", () => {
+    expect(queues(show, 20)).toEqual(new Map([["s", 1], ["d", 0]]));
+    expect(queues(show, 60).get("s")).toBe(0);
+  });
+  it("copes with a shovel and a dump at the same spot", () => {
+    const none = { roads: [], points: [] };
+    const still = buildPlayback({ ...result, routes: [{ loaded: none, empty: none }] }, mine, {});
+    expect(Number.isFinite(stateAt(still.trucks[0]!, 100, still.timing).x)).toBe(true);
+  });
+});
+
+describe("lanes", () => {
+  const route = { roads, points: there };
+  it("keeps right on a two-way road and in the middle of a one-way road", () => {
+    const twoWay = { ...mine, roads: [{ ...mine.roads[0]!, one_way: false }] };
+    expect(laneOf(route, twoWay).points[1]![1]).toBeCloseTo(-ruleWidth(false) / 4); // going east, right is south
+    expect(laneOf({ roads, points: back }, twoWay).points[0]![1]).toBeCloseTo(ruleWidth(false) / 4);
+    expect(laneOf(route, mine).points[1]![1]).toBeCloseTo(0);
+  });
+  it("speeds up smoothly between points that are far apart", () => {
+    // From rest to 36 km/h over 100 m takes 20 s. After 10 s it has driven 25 m, not half of the way.
+    const lane = laneOf({ roads, points: [[0, 0, 0, 0, 0, 0], [100, 0, 0, 100, 20, 36]] }, mine);
+    expect(drivenAt(lane, 10)).toEqual({ metres: 25, kmh: 18 });
+  });
+});
+
+describe("the clock", () => {
+  it("runs at the chosen speed and stops at the end", () => {
+    const clock = new Clock();
+    clock.setEnd(100);
+    clock.playing = true;
+    clock.advance(0.05);
+    expect(clock.time).toBeCloseTo(3);
+    clock.advance(50); // a tab that was hidden
+    expect(clock.time).toBeCloseTo(9);
+    clock.goTo(98);
+    clock.advance(0.1);
+    expect([clock.time, clock.playing]).toEqual([100, false]);
+  });
+  it("stays inside a shorter shift", () => {
+    const clock = new Clock();
+    clock.setEnd(100);
+    clock.goTo(90);
+    clock.setEnd(50);
+    expect(clock.time).toBe(50);
+  });
+  it("writes the time", () => expect(clockText(7509)).toBe("02:05:09"));
+});
+
+describe("names and colours", () => {
+  it("counts sorted numbers", () => expect([0, 1, 1.5, 9].map((v) => countUpTo([1, 1, 2], v))).toEqual([0, 2, 2, 3]));
+  it("gives each shovel a letter", () => expect([0, 25, 26].map(letter)).toEqual(["A", "Z", "AA"]));
+  it("uses the shovel's colour and number until the user picks others", () => {
+    const truck = show.trucks[1]!;
+    expect(lookOf(truck, {}, show.hauls, ["s"])).toEqual({ name: "A2", colour: "#f7bd16" });
+    expect(lookOf(truck, { "s:2": { name: " Big Joe ", colour: "#ff0000" } }, show.hauls, ["s"])).toEqual({ name: "Big Joe", colour: "#ff0000" });
+    expect(lookOf(truck, { "s:2": { name: "  " } }, show.hauls, ["s"]).name).toBe("A2");
+  });
+});

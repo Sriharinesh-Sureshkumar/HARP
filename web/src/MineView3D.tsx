@@ -12,6 +12,11 @@ import {
 import { addPatch, addSides, addSurface, emptyMesh, gravel, joinedSteps, roadLine, surfaceFinder, type Mesh3 } from "./realroads";
 import { sightMeets, slowWatcher, heightAt, type Detail, type Ground, type Light } from "./ground";
 import { deviceDetail, groundMesh, loadPhoto, makeGround, type GroundLook, type GroundMesh } from "./groundview";
+import { Assumed, Info } from "./Info";
+import { liftTowardsEye } from "./lift";
+import { waitingCount } from "./MineMapView";
+import type { FleetShow } from "./playback";
+import { addTrucks, type Trucks3D } from "./trucks3d";
 import { BERM, ruleWidth, TRUCK_WIDTH_M, widthOf } from "./width";
 
 interface Props {
@@ -23,6 +28,7 @@ interface Props {
   look: GroundLook;
   onLook: (look: GroundLook) => void;
   plan: Plan | null;
+  fleet: FleetShow | null;
   closed: string[];
   start: string;
   end: string;
@@ -32,11 +38,14 @@ interface Props {
 }
 
 const ROAD_PX = 5; // how wide a road looks at the middle of the view
-const LEAST_WIDTH_M = 10; // close up, roads stop getting thinner than this
+const LEAST_WIDTH_M = 20; // close up, roads stop getting thinner than this, so that trucks fit on them
 const LEAST_ROUTE_M = 4; // on a realistic road the route is a stripe, so that the road still shows
+const LEAST_ARROW_M = 3; // close up, one-way arrows are smaller than a truck
+const FLEET_ROUTE_M = 1.2; // thin close up, because trucks drive beside it
 const ZOOM_PX = 120; // zooming goes to a road this close to the mouse, not to the ground far below it
 const EYE_M = 6; // the viewer stays at least this far above the ground
 const CLICK_PX = 12;
+const FOLLOW_M = 70; // how far behind a followed truck the view starts
 const MOST_STRETCH = 5;
 const TRIANGLE_PX = 4; // the most a ground triangle covers on the screen, until drawing gets slow
 const ROUGHEST_PX = 32;
@@ -70,13 +79,14 @@ interface Stage {
   stretch: (times: number) => void;
   setGround: (ground: Ground | null, mesh: GroundMesh | null) => void;
   detail: Detail; // the finest ground for this device
-  lift: { flat: THREE.IUniform<number>; real: THREE.IUniform<number> }; // see liftTowardsEye
+  follow: (at: THREE.Vector3 | null, near?: boolean) => void; // keeps the view on a moving thing
+  lift: Record<"flat" | "real" | "trucks", THREE.IUniform<number>>; // see liftTowardsEye
   add: (shape: Shape3, least?: number) => () => void; // "least" is the least width in metres. Returns how to remove it
   camera: THREE.PerspectiveCamera;
   canvas: HTMLCanvasElement;
 }
 
-export default function MineView3D({ mine, own, editing, real, onReal, look: wanted, onLook, plan, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
+export default function MineView3D({ mine, own, editing, real, onReal, look: wanted, onLook, plan, fleet, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const north = useRef<HTMLSpanElement>(null);
   const [stage, setStage] = useState<Stage | null>(null);
@@ -84,7 +94,6 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
   const [stretch, setStretch] = useState(1);
   const [centre] = useState(() => centreOf(mine.roads)); // stays put, so that edits do not move the view
   const [step, setStep] = useState(0);
-  const [notesOpen] = useState(() => window.matchMedia("(min-width: 761px)").matches); // on a phone they would cover the view
   const look: GroundLook = mine.ground === "bingham" ? wanted : "none";
   const grounded = look !== "none";
   const [mesh, setMesh] = useState<{ mesh: GroundMesh; detail: Detail } | null>(null);
@@ -109,6 +118,10 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
   }, [heaviest]);
 
   useEffect(() => stage?.stretch(stretch), [stage, stretch]);
+  const lookAll = (from: THREE.Vector3) => {
+    if (fleet && fleet.picked >= 0) fleet.onPick(-1); // or the view would go straight back to the truck
+    stage?.look(from);
+  };
 
   // The ground: a light version first, then the finest one this device should have.
   useEffect(() => {
@@ -183,6 +196,7 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
     const floor = bounds.low[1] - Math.max(2, size / 100);
 
     const roads = emptyShape();
+    const arrows = emptyShape();
     const shadows = emptyShape();
     const posts: number[] = [];
     for (const road of mine.roads) {
@@ -193,7 +207,7 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
       if (road.id === selectedRoad) addRibbon(roads, line, plain("#ffffff"), 3.5, -0.2);
       if (drawn) addRibbon(roads, line, paint, wide);
       if (drawn) for (const at of [line[0]!, line.at(-1)!]) addDisc(roads, at, paint, wide);
-      if (road.one_way && !road.blocked) addArrow(roads, line, plain("#1f2b33"), real ? 0.6 : 1, 0.6);
+      if (road.one_way && !road.blocked) addArrow(arrows, line, plain("#1f2b33"), real ? 0.6 : 1, 0.6);
       if (road.blocked) continue;
       const below = line.map(([x, , z]): Spot3 => [x, floor, z]);
       addRibbon(shadows, below, plain("#c0cbca"), 1, 0);
@@ -207,7 +221,7 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
     for (let x = west; x <= east + 1e-6; x += squares) grid.push(x, floor, far, x, floor, near);
     for (let z = far; z <= near + 1e-6; z += squares) grid.push(west, floor, z, east, floor, z);
 
-    const removals = [stage.add(roads)];
+    const removals = [stage.add(roads), stage.add(arrows, LEAST_ARROW_M)];
     if (!mesh) removals.push(addLines(stage.world, grid, "#c9d3d2"), stage.add(shadows), addLines(stage.world, posts, real ? "#c9cbc2" : "#b3c0c1"));
     if (real) removals.push(addRealRoads(stage, mine, lines, shut));
     stage.draw();
@@ -227,6 +241,50 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
     return remove;
   }, [stage, plan, real]);
 
+  // The fleet's routes, then its trucks.
+  useEffect(() => {
+    if (!stage || !fleet) return;
+    const shape = emptyShape();
+    fleet.routes.forEach(({ lines, colour }, i) => {
+      for (const line of lines) addRibbon(shape, line.map((p) => toWorld(p, centre)), plain(colour), Math.max(0.35, 1 - 0.3 * i), 0.02 * (i + 1));
+    });
+    const remove = stage.add(shape, FLEET_ROUTE_M);
+    stage.draw();
+    return remove;
+  }, [stage, fleet?.routes]);
+
+  const show = useRef(fleet);
+  show.current = fleet;
+  const trucks = useRef<Trucks3D | null>(null);
+  const move = useRef(() => {});
+  move.current = () => {
+    const [now, made] = [show.current, trucks.current];
+    if (!stage || !now || !made) return;
+    made.update(now.clock.time, stretch);
+    stage.follow(now.picked >= 0 ? made.spot(now.picked) : null);
+    stage.draw();
+  };
+  useEffect(() => {
+    if (!stage || !fleet) return;
+    const made = (trucks.current = addTrucks(stage.world.parent!, fleet.playback, centre, stage.lift.trucks));
+    const stop = fleet.clock.listen(() => move.current());
+    return () => {
+      stop();
+      made.remove();
+      trucks.current = null;
+      stage.follow(null);
+      stage.draw();
+    };
+  }, [stage, fleet?.playback]);
+  useEffect(() => {
+    if (!fleet) return;
+    trucks.current?.wear(fleet.names, fleet.colours, fleet.picked, fleet.showNames);
+    move.current();
+  }, [stage, fleet, stretch]);
+  useEffect(() => {
+    if (stage && trucks.current && fleet && fleet.picked >= 0) stage.follow(trucks.current.spot(fleet.picked), true);
+  }, [stage, fleet?.picked]);
+
   useEffect(() => {
     if (!stage) return;
     const labels = mine.places.flatMap((place) => {
@@ -244,6 +302,7 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
       name.textContent = role ? `${role}: ${placeName(place.id)}` : placeName(place.id); // never HTML
       button.append(name);
       anchor.append(button);
+      button.append(waitingCount(place.id));
       const label = new CSS2DObject(anchor);
       label.position.set(...toWorld([at.x, at.y, at.height], centre));
       stage.world.add(label);
@@ -283,7 +342,10 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
       });
       if (name) return name.click();
       const frame = canvas.getBoundingClientRect();
-      const road = roadAt(stage, latest.current.mine, (p) => toWorld(p, centre), event.clientX - frame.left, event.clientY - frame.top);
+      const [x, y] = [event.clientX - frame.left, event.clientY - frame.top];
+      const truck = trucks.current?.pick(stage.camera, canvas, x, y) ?? null;
+      if (truck !== null) return show.current?.onPick(truck);
+      const road = roadAt(stage, latest.current.mine, (p) => toWorld(p, centre), x, y);
       if (road) latest.current.onRoad(road.id);
     };
     // Runs before the zoom itself, because it listens on the way down to the canvas.
@@ -315,8 +377,15 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
         </button>
       </div>
       <div className="view-controls">
+        <Info about="this view">
+          <p className="view-help">Drag to turn, right-drag to move, scroll to zoom.</p>
+          <p className="view-help-touch">Drag to turn. Use two fingers to move and zoom.</p>
+          {step > 0 && !(mesh && real) && <p>{!mesh && `Grid squares are ${distance(step)}. `}{!real && "Road width is not to scale from far away."}</p>}
+          {mesh && <p>Ground heights are every {mesh.detail} m, from 2018 in the pit and 2023 east of it. Ground beside roads is reshaped to meet them.{look === "photo" && !photoFailed && " Photo: USDA, September 2018."}</p>}
+          {real && step > 0 && <p>{widthNote(mine)}</p>}
+        </Info>
         <fieldset className="choices">
-          <legend>Road style</legend>
+          <legend>Road style{real && <Assumed things={[mine.roads.some((road) => !road.blocked && road.width == null) && "road widths"]} />}</legend>
           {[false, true].map((choice) => (
             <label key={String(choice)}>
               <input type="radio" name="road-style" checked={real === choice} onChange={() => onReal(choice)} />
@@ -345,17 +414,9 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
           <input type="range" min={1} max={MOST_STRETCH} step={0.5} value={stretch} onChange={(event) => setStretch(Number(event.target.value))} />
         </label>
         <div className="buttons">
-          <button className="quiet-button" onClick={() => stage?.look(FROM_SOUTH)}>Reset view</button>
-          <button className="quiet-button" onClick={() => stage?.look(FROM_ABOVE)}>From above</button>
+          <button className="quiet-button" onClick={() => lookAll(FROM_SOUTH)}>Reset view</button>
+          <button className="quiet-button" onClick={() => lookAll(FROM_ABOVE)}>From above</button>
         </div>
-        <details open={notesOpen}>
-          <summary>About this view</summary>
-          {step > 0 && !(mesh && real) && <p>{!mesh && `Grid squares are ${distance(step)}. `}{!real && "Road width is not to scale."}</p>}
-          {mesh && <p>Ground heights are every {mesh.detail} m, from 2018 in the pit and 2023 east of it. Ground beside roads is reshaped to meet them.{look === "photo" && !photoFailed && " Photo: USDA, September 2018."}</p>}
-          {real && step > 0 && <p>{widthNote(mine)}</p>}
-          <p className="view-help">Drag to turn, right-drag to move, scroll to zoom.</p>
-          <p className="view-help-touch">Drag to turn. Use two fingers to move and zoom.</p>
-        </details>
         {!own && (
           <p>
             Roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Heights: USGS 3DEP
@@ -426,7 +487,8 @@ function makeStage(box: HTMLDivElement, centreNow: () => Centre, linesNow: () =>
   let mesh: GroundMesh | null = null;
   let trianglePx = TRIANGLE_PX;
   let isSlow = slowWatcher();
-  const lift = { flat: { value: 0 }, real: { value: 0 } };
+  const lift = { flat: { value: 0 }, real: { value: 0 }, trucks: { value: 0 } };
+  let following = false;
 
   /** The ground's height below the viewer, in the picture's own metres. */
   const groundBelow = () => {
@@ -457,6 +519,7 @@ function makeStage(box: HTMLDivElement, centreNow: () => Centre, linesNow: () =>
       }
       lift.flat.value = ground ? 3 + 1.5 * wanted : 0;
       lift.real.value = ground ? 0.3 * wanted : 0;
+      lift.trucks.value = lift.flat.value + 1.5; // over the routes, which are drawn over the roads
       if (mesh) {
         if (isSlow(now)) trianglePx = Math.min(ROUGHEST_PX, trianglePx * 2);
         mesh.refresh(camera, world.scale.y, height / (2 * tanY), trianglePx);
@@ -485,6 +548,7 @@ function makeStage(box: HTMLDivElement, centreNow: () => Centre, linesNow: () =>
   };
 
   let first = true;
+  let nearSoon: THREE.Vector3 | null = null; // a truck picked before the view had a size
   const resize = new ResizeObserver(() => {
     const [wide, high] = [box.clientWidth, box.clientHeight];
     if (!wide || !high) return;
@@ -494,6 +558,8 @@ function makeStage(box: HTMLDivElement, centreNow: () => Centre, linesNow: () =>
     camera.aspect = wide / high;
     if (first) look(FROM_SOUTH);
     first = false;
+    if (nearSoon) stage.follow(nearSoon, true);
+    nearSoon = null;
     draw();
   });
   resize.observe(box);
@@ -514,7 +580,20 @@ function makeStage(box: HTMLDivElement, centreNow: () => Centre, linesNow: () =>
       controls.update();
       draw();
     },
+    follow: (at, near) => {
+      following = at !== null;
+      controls.zoomToCursor = !following;
+      if (first && near) nearSoon = at;
+      if (!at || first) return;
+      const line = camera.position.clone().sub(controls.target);
+      if (near && line.length() > FOLLOW_M * 3) line.setLength(FOLLOW_M);
+      controls.target.copy(at);
+      camera.position.copy(at).add(line);
+      controls.update();
+      draw();
+    },
     setDepth: (metres) => {
+      if (following) return; // the truck stays in the middle
       // The point looked at moves along the line of sight, so the picture stays the same.
       const depth = THREE.MathUtils.clamp(metres, controls.minDistance, controls.maxDistance);
       controls.target.copy(camera.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), depth);
@@ -566,18 +645,6 @@ function makeStage(box: HTMLDivElement, centreNow: () => Centre, linesNow: () =>
     box.replaceChildren();
   };
   return { stage, remove };
-}
-
-/**
- * Moves a shape some metres straight towards the viewer. It looks the same, but the ground no longer
- * covers it where a wide line on a slope would dip in. A real hill in front still hides it.
- */
-function liftTowardsEye(material: THREE.Material, metres: THREE.IUniform<number>): void {
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.lift = metres;
-    shader.vertexShader = "uniform float lift;\n" + shader.vertexShader.replace("#include <project_vertex>",
-      "#include <project_vertex>\n  gl_Position = projectionMatrix * vec4(mvPosition.xyz * max(0.5, 1.0 - lift / length(mvPosition.xyz)), 1.0);");
-  };
 }
 
 function addLines(world: THREE.Group, corners: number[], colour: string): () => void {

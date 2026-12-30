@@ -1,15 +1,19 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
-import { checkMap, getMapWhenAwake, getPlan, Problem, type Load, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
+import { checkMap, getMapWhenAwake, getPlan, Problem, type FleetResult, type Load, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
 import { beginEditing, emptyMap, moveJunction, plainMap, setCorners, type Draft, type Editing } from "./edit";
-import { EMPTY, type FleetText } from "./fleet";
+import { EMPTY, shovels, type FleetText } from "./fleet";
 import { FleetForm, FleetResults } from "./FleetPanel";
 import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
 import { readLoading, type LoadingText } from "./loading";
 import { LoadingPanel } from "./LoadingPanel";
+import { Assumed, Info, Section } from "./Info";
+import { keepLooks, readLooks } from "./looks";
 import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
+import { buildPlayback, Clock, colourOf, lookOf, type FleetShow, type Look, type Looks } from "./playback";
+import { Player, TruckCard, TruckList } from "./Player";
 import type { GroundLook } from "./groundview";
 import { widthOf } from "./width";
 
@@ -86,6 +90,11 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [wholeTime, setWholeTime] = useState(false); // the loading time is typed, not worked out from passes
   const [several, setSeveral] = useState(false); // several trucks for a shift, not one trip
   const [fleetText, setFleetText] = useState<FleetText>(EMPTY);
+  const [clock] = useState(() => new Clock());
+  const [shift, setShift] = useState<{ result: FleetResult; spots: Record<string, number> } | null>(null);
+  const [looks, setLooks] = useState<Looks>(() => readLooks(original.name));
+  const [followed, setFollowed] = useState<string | null>(null); // a truck's id
+  const [showNames, setShowNames] = useState(false);
   const [selection, setSelection] = useState<Selection>(null);
   const [in3D, setIn3D] = useState(false);
   const [realRoads, setRealRoads] = useState(false);
@@ -213,6 +222,34 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const selectedRoad = editing
     ? (editing.picked && "road" in editing.picked ? editing.picked.road : null)
     : selection?.kind === "road" ? selection.id : null;
+  // The moving trucks. A new result keeps the time, so a change can be seen at the same moment.
+  const playback = useMemo(() => (shift ? buildPlayback(shift.result, mine, shift.spots) : null), [shift]);
+  useEffect(() => {
+    if (!playback) return clock.pause();
+    clock.setEnd(playback.seconds);
+    if (clock.time === 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) clock.play();
+  }, [playback]);
+  const routes = useMemo(() => shift?.result.routes.map(({ loaded, empty }, i) => ({
+    lines: [loaded.points, empty.points], colour: colourOf(shift.result.hauls[i]!.shovel, shovels(mine)),
+  })) ?? [], [shift]);
+  const fleet = useMemo((): FleetShow | null => {
+    if (!playback) return null;
+    const worn = playback.trucks.map((truck) => lookOf(truck, looks, playback.hauls, shovels(mine)));
+    return {
+      playback, clock, routes, showNames, names: worn.map((look) => look.name), colours: worn.map((look) => look.colour),
+      picked: playback.trucks.findIndex((truck) => truck.id === followed),
+      onPick: (truck) => {
+        setSelection(null);
+        setFollowed(playback.trucks[truck]?.id ?? null);
+      },
+    };
+  }, [playback, routes, looks, followed, showNames]);
+  const wear = (next: Looks) => {
+    setLooks(next);
+    keepLooks(original.name, next);
+  };
+  const changeLook = (id: string, look: Look) => wear({ ...looks, [id]: { ...looks[id], ...look } });
+
   const shownPlan = editing || several ? null : plan;
   const [shownStart, shownEnd] = several ? ["", ""] : [start, end];
   const showTrip = (set: (id: string) => void) => (id: string) => {
@@ -226,6 +263,17 @@ function Planner({ original, opened, onOpen, onBingham }: {
         <header>
           <h1>HARP</h1>
           <p>{own ? `Haul truck routes on ${placeName(mine.name)}` : "Haul truck routes on Bingham Canyon’s mapped roads"}</p>
+          <p className="prototype">
+            Prototype, not for real <span className="together">decisions. <Info about="this prototype">
+              <p>The times and fuel are estimates from a model. No mine has checked them.</p>
+              {own
+                ? mine.assumptions?.length ? <p>Notes from the original map, before any edits: {mine.assumptions.join(" ")}</p> : null
+                : <p>Shovel positions are guesses. Crusher and dump positions are approximate. Slopes are smoothed to 12% at most.</p>}
+              <p>Fuel uses typical diesel figures, not a test of this engine.</p>
+            </Info></span>
+          </p>
+          <Assumed things={[!own && "shovel positions", !own && "road surface", "fuel use"]} />
+          {own && mine.licence && <p className="licence">Map data: {mine.licence}</p>}
         </header>
 
         {editing ? (
@@ -271,17 +319,18 @@ function Planner({ original, opened, onOpen, onBingham }: {
           ))}
         </fieldset>
 
-        <details>
-          <summary>Speed and slope limits</summary>
+        <Section title="Speed and slope limits"
+          assumed={[!speedText.trim() && !mine.speed_limit_kmh && "a 50 km/h limit", !gradeText.trim() && "a 12% steepest slope"]}
+          info="The speed limit is for roads without their own. Trucks drive slower where slopes, bends or stopping distance ask for it.">
           <LimitBox label="Site speed limit" unit="km/h" normal={String(mine.speed_limit_kmh ?? 50)} text={speedText} onText={setSpeedText}
             error={speed === undefined ? "Enter a speed from 1 to 100." : null} />
           <LimitBox label="Steepest slope" unit="%" normal="12" text={gradeText} onText={setGradeText}
             error={grade === undefined ? "Enter a slope from 1 to 30." : null} />
-        </details>
+        </Section>
 
         <LoadingPanel text={loadingText} wholeTime={wholeTime} onText={setLoadingText} onWholeTime={setWholeTime} />
 
-        {several ? <FleetResults mine={mine} text={fleetText} drive={drive} problem={wrongBox} /> : (
+        {several ? <FleetResults mine={mine} text={fleetText} drive={drive} problem={wrongBox} onResult={setShift} /> : (
         <div className="results" aria-live="polite" aria-busy={busy}>
           {fixFirst && <p className="problem">{fixFirst}</p>}
           {problem ? (
@@ -295,6 +344,8 @@ function Planner({ original, opened, onOpen, onBingham }: {
           {busy && <p className="busy">Planning the route…</p>}
         </div>
         )}
+
+        {fleet && <TruckList show={fleet} looks={looks} onLook={changeLook} onReset={() => wear({})} />}
 
         {closed.length > 0 && (
           <div className="closed">
@@ -313,13 +364,6 @@ function Planner({ original, opened, onOpen, onBingham }: {
         </>
         )}
 
-        <p className="note">
-          Prototype. Do not use for real operating or safety decisions. {own
-            ? "Fuel is a rough estimate."
-            : "Shovel positions are assumed, slopes are smoothed to 12% at most, and fuel is a rough estimate."}
-          {own && mine.assumptions?.length ? ` Notes from the original map, before any edits: ${mine.assumptions.join(" ")}` : ""}
-          {own && mine.licence && ` Map data: ${mine.licence}`}
-        </p>
       </section>
 
       <div className={`map-area${in3D ? " in-3d" : ""}`}>
@@ -332,7 +376,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
             </label>
           ))}
         </fieldset>
-        <MineMapView mine={mine} own={opened !== null} plan={shownPlan} closed={closed} start={shownStart} end={shownEnd}
+        <MineMapView mine={mine} own={opened !== null} plan={shownPlan} fleet={in3D ? null : fleet} closed={closed} start={shownStart} end={shownEnd}
           editing={editing} onEditing={setEditing}
           onCorners={(road, corners) => change(setCorners(draft, road, corners))}
           onMoveJunction={(junction, x, y) => change(moveJunction(draft, junction, x, y))}
@@ -341,7 +385,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
           onPlace={(id) => setSelection({ kind: "place", id })} />
         {in3D && (
           <Suspense fallback={<p className="view-message" role="status">Opening the 3D view…</p>}>
-            <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={shownPlan} closed={closed}
+            <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={shownPlan} fleet={fleet} closed={closed}
               real={realRoads} onReal={setRealRoads}
               look={ground ?? (realRoads ? "photo" : "none")} onLook={setGround}
               start={shownStart} end={shownEnd} selectedRoad={selectedRoad}
@@ -349,8 +393,10 @@ function Planner({ original, opened, onOpen, onBingham }: {
               onPlace={(id) => setSelection({ kind: "place", id })} />
           </Suspense>
         )}
+        {fleet && <Player show={fleet} onShowNames={setShowNames} />}
+        {fleet && fleet.picked >= 0 && !selection && <TruckCard show={fleet} onLook={changeLook} />}
         {in3D && editing && <p className="view-hint">To draw or change roads, switch back to the map.</p>}
-        <Legend mine={mine} plan={shownPlan} heights={!(in3D && realRoads)} />
+        <Legend mine={mine} plan={shownPlan} fleet={shift && routes.map(({ colour }, i) => [shift.result.hauls[i]!.shovel, colour])} heights={!(in3D && realRoads)} />
         {selection && !editing && (
           <Details selection={selection} mine={mine} closed={closed} onToggleRoad={toggleRoad}
             onStart={showTrip(setStart)} onEnd={showTrip(setEnd)} onDismiss={() => setSelection(null)} />
@@ -440,11 +486,10 @@ function CloseRoad({ mine, closed, onClose }: { mine: MineMap; closed: string[];
       setText("");
     }}>
       <label>
-        Close a road
+        <span>Close a road <Info about="closing a road">You can also click any road on the map. Trucks then plan as if it is not there.</Info></span>
         <input value={text} placeholder={mine.roads.find((r) => !r.blocked)?.id} onChange={(event) => setText(event.target.value)} />
       </label>
       <button className="main-button" disabled={!known}>Close road</button>
-      <p>Or click any road on the map.</p>
     </form>
   );
 }
@@ -463,7 +508,7 @@ function Details({ selection, mine, closed, onToggleRoad, onStart, onEnd, onDism
         <>
           <h2>{road.name && road.name !== road.id ? `${road.name} (${road.id})` : `Road ${road.id}`}</h2>
           <p>{distance(facts.metres)} long, steepest slope {facts.steepest.toFixed(1)}%{road.one_way && ", one way"}</p>
-          {!road.blocked && <p>{widthOf(road).toFixed(1)} m wide{road.width == null && " (assumed, the least for a Cat 777)"}</p>}
+          {!road.blocked && <p>{widthOf(road).toFixed(1)} m wide{road.width == null && <Assumed things={["the least width for a Cat 777"]} />}</p>}
           {road.blocked ? (
             <p>Trucks cannot use this road: {road.blocked}.</p>
           ) : (
@@ -484,12 +529,13 @@ function Details({ selection, mine, closed, onToggleRoad, onStart, onEnd, onDism
   );
 }
 
-function Legend({ mine, plan, heights }: { mine: MineMap; plan: Plan | null; heights: boolean }) {
+function Legend({ mine, plan, fleet, heights }: { mine: MineMap; plan: Plan | null; fleet: string[][] | null; heights: boolean }) {
   const [low, high] = useMemo(() => heightRange(mine.roads), [mine]);
   return (
     <div className="legend">
       {plan && <p><i className="key key-fastest" />{plan.same_route ? "Shortest and fastest" : "Fastest"}</p>}
       {plan && !plan.same_route && <p><i className="key key-shortest" />Shortest</p>}
+      {fleet?.map(([shovel, colour]) => <p key={shovel}><i className="key" style={{ borderColor: colour }} />{placeName(shovel!)}</p>)}
       <p><i className="key key-closed" />Closed by you</p>
       <p><i className="key key-blocked" />Not for trucks</p>
       {mine.roads.some((r) => r.one_way) && <p><i className="key-one-way" />One way</p>}

@@ -1342,3 +1342,49 @@ A match factor of 1 needs 12.6 trucks. After 14, more trucks only wait.
 
 **Commands and results:** `python -m pytest -q`: 367 passed, 1 expected failure (road 2). `npm test`:
 121 passed. `npm run build`: succeeded.
+
+## 2026-12-30: Task 23, moving trucks
+
+**Options and choices** (made by the owner)
+- **How trucks look:** true size only, enlarged, or true size close up with a coloured dot far away.
+  Chosen: the last. A true-size truck cannot be seen from far away, and an enlarged one looks wrong.
+- **Queues:** trucks on top of each other, or lined up along the road with the number waiting. Chosen: lined up.
+- **Camera:** free only, or free plus following a truck. Chosen: both.
+- **Where:** 3D only, or 3D and the flat map. Chosen: both.
+- **Also asked for:** a name and colour for each truck, long texts behind a small "i" (hover, click or
+  keyboard), and assumed values in red under each heading, shown only while they are assumed.
+
+**How it works:** the simulation is not changed. The API also sends each truck's visits (arrive, start,
+leave) and the routes with a time at each point. The browser works out where each truck is at any
+moment, so the time can jump forwards or backwards.
+
+**Truck model:** built in code from boxes. Length, width, wheelbase, tyre, loading and raised-body sizes
+are from the Cat 777 specification sheet AEXQ3420-05, page 9. Shapes between those sizes are our own.
+
+**Assumed, for drawing only:** trucks keep right on two-way roads, 3 m between queued trucks, 2 m
+between trucks being served side by side, and 8 s to roll forward in a queue. None changes a result.
+
+**Measured on one laptop:** 30 trucks for 8 hours is 308 KB, or 119 KB compressed. Page code took
+typically 0.5 ms a picture on the flat map and 0.3 ms in 3D, not counting the graphics chip. Frames per
+second are not reported, because the test browser was hidden, which slows pictures down.
+
+**Problems and fixes**
+- Queued trucks jumped one place when a truck arrived just as another left. All now roll forward.
+- One-way arrows were bigger than a truck close up. They now shrink more.
+- Opening the 3D view while following a truck stayed zoomed out, and the rear tyres showed through the
+  empty body. Both fixed.
+- On a phone the boxes covered the map, so the map is taller while a shift plays.
+
+**Known limits**
+- Trucks can pass through each other on the road, because the simulation does not make them wait there.
+- Loading machines are not drawn. Truck names stay in one browser and are not saved in map files.
+- Not checked on a real phone, or with the "reduce motion" setting switched on.
+
+**Files:** added in `web/src`: `Info.tsx`, `Player.tsx`, `lift.ts`, `looks.ts`, `playback.ts`,
+`truckmodel.ts`, `trucks2d.ts`, `trucks3d.ts`, and tests for looks, playback and truckmodel. Changed
+`api/main.py`, `harp/data/cat_777.json`, `tests/test_api.py`, `README.md`, and in `web/src`: `App.tsx`,
+`FleetPanel.tsx`, `LoadingPanel.tsx`, `MineMapView.tsx`, `MineView3D.tsx`, `OpenMap.tsx`, `api.ts`,
+`styles.css`.
+
+**Commands and results:** `python -m pytest -q`: 368 passed, 1 expected failure (road 2). `npm test`:
+142 passed. `npm run build`: succeeded.

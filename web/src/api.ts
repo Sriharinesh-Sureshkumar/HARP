@@ -85,7 +85,9 @@ async function ask<T>(path: string, init?: RequestInit): Promise<T> {
   const body = await response.json().catch(() => null);
   if (response.ok && body) return body as T;
   if (body && Array.isArray(body.problems)) throw new Problem(body.problems);
-  throw new Error(`The server answered with an error (${response.status}).`);
+  if (response.status === 404)
+    throw new Problem(["The planning server is running an older version of HARP than this page. Restart the server, then try again."]);
+  throw new Problem([`The planning server is not working right now (error ${response.status}). Try again in a moment.`]);
 }
 
 export const getMap = (signal: AbortSignal) => ask<MineMap>("/api/map", { signal });

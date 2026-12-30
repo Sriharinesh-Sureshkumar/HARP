@@ -910,3 +910,7 @@ refused with a message.
 
 **Commands and results:** `python -m pytest -q`: 247 passed, 1 expected failure (road 2).
 `npm test`: 23 passed. `npm run build`: succeeded.
+
+**Added the same day:** opening a map with an old copy of the API still running said the
+server did not answer. It did answer, but did not know the new call. The page now says to
+restart the server. `npm test`: 26 passed.

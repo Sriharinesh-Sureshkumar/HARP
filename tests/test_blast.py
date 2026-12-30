@@ -182,7 +182,7 @@ def test_other_truck_numbers_that_cannot_leave_in_time_are_left_out():
     drives = ((Drive(((0, 50),), from_inside=True), Drive(((100, 150),), to_inside=True)),)
     haul = Haul("s", "d", 2, 300, 150)
     rows = try_trucks(TRUCK, [haul], LOAD, Shift(hours=2, closure=Closure(400, 1500, drives)), 0)
-    assert [n for n, _ in rows][-1] < 6 and 2 in [n for n, _ in rows]
+    assert [row.trucks for row in rows][-1] < 6 and 2 in [row.trucks for row in rows]
 
 
 def test_a_shift_without_a_blast_is_unchanged():

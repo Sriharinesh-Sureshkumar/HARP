@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { getFleet, Problem, type FleetResult, type HaulResult, type MineMap, type TripSettings } from "./api";
-import { BLAST, blastPlace, dumps, haulOf, normalCrusher, readFleet, shovels, SPOT, TRUCKS, type BlastText, type FleetText } from "./fleet";
+import { getFleet, Problem, type FleetResult, type HaulResult, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
+import { BLAST, blastPlace, dumps, haulOf, normalCrusher, readFleet, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
 import type { Leaves } from "./sites";
@@ -24,7 +24,9 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
   );
   return (
     <div className="fields">
-      <Assumed things={[shovels(mine).some((shovel) => !text.hauls[shovel]) && `${TRUCKS} trucks at each shovel`]} />
+      <Assumed things={[shovels(mine).some((shovel) => !text.hauls[shovel]) && `${TRUCKS} trucks at each shovel`,
+        ...shovels(mine).filter((shovel) => !text.hauls[shovel] && mine.places.some((p) => p.kind === "dump" && p.id === haulOf(text, mine, shovel).dump))
+          .map((shovel) => `${placeName(shovel).toLowerCase()} digs waste`)]} />
       {shovels(mine).map((shovel) => {
         const haul = haulOf(text, mine, shovel);
         const set = (change: Partial<typeof haul>) => onText({ ...text, hauls: { ...text.hauls, [shovel]: { ...haul, ...change } } });
@@ -90,6 +92,38 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
           </Section>
         );
       })}
+      <Section title="Differences between trips"
+        assumed={[text.luck.on && "a Cat 777 varies as much as the bigger trucks that were measured"]}
+        info={<>
+          <p>No two trips take the same time. HARP plays many shifts with random differences and shows their average and range.</p>
+          <p>The smallest, average and largest times were measured on Cat 785 trucks at a coal mine (Enkhchuluun and others, 2023).</p>
+          <p>HARP's planned drive is the fastest safe one, so a random drive is only ever slower. How much buckets differ is assumed.</p>
+          <p>Real shifts differ more than this range, because breakdowns, weather and slow drivers last for hours. HARP does not count those yet.</p>
+        </>}>
+        <fieldset className="choices">
+          <legend>Trips</legend>
+          {[true, false].map((on) => (
+            <label key={String(on)}>
+              <input type="radio" name="luck" checked={text.luck.on === on} onChange={() => onText({ ...text, luck: { ...text.luck, on } })} />
+              <span>{on ? "Vary" : "All as planned"}</span>
+            </label>
+          ))}
+        </fieldset>
+        {text.luck.on && <>
+          <div className="pair shift">
+            {box("Random shifts", text.luck.shifts, SHIFTS, (shifts) => onText({ ...text, luck: { ...text.luck, shifts } }))}
+            <label>
+              Show the shift
+              <select value={text.luck.show} onChange={(event) => onText({ ...text, luck: { ...text.luck, show: event.target.value as ShownShift } })}>
+                <option value="typical">Typical</option>
+                <option value="lowest">Lowest</option>
+                <option value="highest">Highest</option>
+              </select>
+            </label>
+          </div>
+          <button className="quiet-button" onClick={() => onText({ ...text, luck: { ...text.luck, seed: text.luck.seed + 1 } })}>Play other random shifts</button>
+        </>}
+      </Section>
       <BlastBoxes mine={mine} blast={text.blast} place={blastPlace(text, mine)} picking={picking} onPicking={onPicking}
         onBlast={(change) => onText({ ...text, blast: { ...text.blast, ...change } })} box={box} />
     </div>
@@ -196,10 +230,17 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
             <h2>Moved in the shift <Info about="these results">
               <p>{result.worked_hours} h worked, with {result.loading.payload_t.toFixed(1)} t in each truck. Only loads dumped before the end count.</p>
               <p>Fuel uses typical diesel figures, not a test of this engine, so it is shown as a range.</p>
-              <p>Real queues would be longer, because real loading times vary and trucks hold each other up on the road.</p>
+              {!result.random && <p>Real queues would be longer, because real trips differ.</p>}
+              <p>On a real road, trucks also hold each other up. HARP does not count that yet.</p>
             </Info></h2>
-            <Assumed things={["trucks never slow each other down", "every load takes the same time"]} />
-            <p className="time">{tonnes(result.tonnes)}</p>
+            <Assumed things={["trucks never slow each other down", !result.random && "every load takes the same time"]} />
+            <p className="time">{tonnes(result.random?.mean ?? result.tonnes)}</p>
+            {result.random && <Spread random={result.random} />}
+            {Object.keys(result.moved_to ?? {}).length > 1 && (
+              <p>{Object.entries(result.moved_to!).map(([place, moved]) =>
+                `${tonnes(moved)} ${mine.places.find((p) => p.id === place)?.kind === "crusher" ? "of ore" : "of waste"} to ${placeName(place).toLowerCase()}`).join(", ")}</p>
+            )}
+            {result.random && <p>The shift shown: {tonnes(result.tonnes)}</p>}
             <p>{Math.round(result.solid_m3).toLocaleString("en")} m³ of solid rock in {result.trips} trips</p>
             <p>
               About {Math.round(result.fuel_litres.middle).toLocaleString("en")} L of fuel
@@ -212,7 +253,7 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
               <h2>Planned blast</h2>
               <dl>
                 <div><dt>Moved without it</dt><dd>{tonnes(result.blast.tonnes_without)}</dd></div>
-                <div><dt>Lost to it</dt><dd>{tonnes(result.blast.tonnes_without - result.tonnes)}</dd></div>
+                <div><dt>Lost to it</dt><dd>{tonnes(result.blast.tonnes_without - (result.random?.mean ?? result.tonnes))}</dd></div>
                 <div><dt>Trucks that waited</dt><dd>{result.blast.held_trucks}</dd></div>
                 <div><dt>Their waiting, added up</dt><dd>{(result.blast.held_seconds / 3600).toFixed(1)} h</dd></div>
               </dl>
@@ -229,7 +270,7 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
               </dl>
             </div>
           ))}
-          {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} />)}
+          {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} shifts={result.random?.table_shifts ?? 0} />)}
         </>
       )}
       {busy && <p className="busy">Simulating the shift…</p>}
@@ -237,7 +278,25 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
   );
 }
 
-function HaulFacts({ haul, busy }: { haul: HaulResult; busy: number }) {
+/** One mark for each random shift, from the one that moved the least to the one that moved the most. */
+function Spread({ random: { tonnes: all, mean, low, high } }: { random: RandomShifts }) {
+  if (all.length < 2) return <p>In one random shift.</p>;
+  const [least, most] = [Math.min(...all), Math.max(...all)];
+  const at = (value: number) => 4 + (192 * (value - least)) / (most - least || 1);
+  return (
+    <>
+      <p>On average, in {all.length} random shifts. 8 in 10 moved {tonnes(low)} to {tonnes(high)}.</p>
+      <svg className="spread" viewBox="0 0 200 24" role="img" aria-label={`Each random shift, from ${tonnes(least)} to ${tonnes(most)}`}>
+        <rect x={at(low)} y="4" width={at(high) - at(low)} height="16" />
+        {all.map((value, i) => <line key={i} x1={at(value)} x2={at(value)} y1="7" y2="17" />)}
+        <line className="mean" x1={at(mean)} x2={at(mean)} y1="1" y2="23" />
+      </svg>
+      <p className="spread-ends"><span>{tonnes(least)}</span><span>{tonnes(most)}</span></p>
+    </>
+  );
+}
+
+function HaulFacts({ haul, busy, shifts }: { haul: HaulResult; busy: number; shifts: number }) {
   const rows = [
     ["Trucks working", haul.working === haul.trucks ? `${haul.trucks}` : `${haul.working} of ${haul.trucks}`],
     ["Moved", `${tonnes(haul.tonnes)} in ${haul.trips} trips`],
@@ -258,6 +317,7 @@ function HaulFacts({ haul, busy }: { haul: HaulResult; busy: number }) {
       <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
       <details>
         <summary>Try other numbers of trucks</summary>
+        {shifts > 1 && <p>Averages of {shifts} random shifts, so they differ a little from the total above.</p>}
         <table>
           <thead><tr><th scope="col">Trucks</th><th scope="col">Whole fleet</th><th scope="col">Shovel busy</th><th scope="col">Time waiting</th></tr></thead>
           <tbody>

@@ -2,7 +2,8 @@
 
 import blastData from "../../harp/data/blast.json";
 import crusherData from "../../harp/data/crusher.json";
-import type { FleetSettings, MineMap } from "./api";
+import variationData from "../../harp/data/variation.json";
+import type { FleetSettings, MineMap, ShownShift } from "./api";
 import { placeName } from "./format";
 
 export interface FleetText {
@@ -13,7 +14,17 @@ export interface FleetText {
   availability: string;
   utilisation: string;
   blast: BlastText;
+  luck: LuckText;
 }
+
+export interface LuckText {
+  on: boolean; // trips differ
+  shifts: string;
+  seed: number;
+  show: ShownShift;
+}
+
+export const SHIFTS = String(variationData.shifts);
 
 export interface BlastText {
   on: boolean;
@@ -35,7 +46,8 @@ export const dumps = (mine: MineMap) =>
   mine.places.filter((place) => place.kind === "crusher" || place.kind === "dump").map((place) => place.id);
 
 export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "", availability: "", utilisation: "",
-  blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" } };
+  blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" },
+  luck: { on: true, shifts: "", seed: 1, show: "typical" } };
 
 /** Where the blast is: a spot, a place, or else the first shovel. */
 export const blastPlace = (text: FleetText, mine: MineMap): string => {
@@ -50,14 +62,21 @@ export const normalCrusher = (mine: MineMap, id: string) => ({
   hopper: crusherData.hopper.tonnes,
 });
 
-/** What a shovel's boxes hold: what was typed, or else the first dump on the map. */
-export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
-  const typed = text.hauls[shovel];
-  const there = dumps(mine);
-  return { dump: typed && there.includes(typed.dump) ? typed.dump : there[0] ?? "", trucks: typed?.trucks ?? TRUCKS };
+/** Where a shovel's trucks go when nothing was chosen: the last of several shovels digs waste, the others dig ore. */
+export function normalDump(mine: MineMap, shovel: string): string {
+  const all = shovels(mine);
+  const [ore, waste] = (["crusher", "dump"] as const).map((kind) => mine.places.find((place) => place.kind === kind)?.id);
+  if (ore && waste) return all.length > 1 && shovel === all.at(-1) ? waste : ore;
+  return dumps(mine)[0] ?? "";
 }
 
-type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "hours" | "availability_percent" | "utilisation_percent">;
+/** What a shovel's boxes hold: what was typed, or else the normal dump and an example number of trucks. */
+export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
+  const typed = text.hauls[shovel];
+  return { dump: typed && dumps(mine).includes(typed.dump) ? typed.dump : normalDump(mine, shovel), trucks: typed?.trucks ?? TRUCKS };
+}
+
+type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show">;
 
 /** What to send, or a sentence that says what to correct. A shovel with 0 trucks is left out. */
 export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
@@ -89,7 +108,10 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
     }
     if (Object.keys(limits).length) crushers[place.id] = limits;
   }
-  const part: FleetPart = { hauls, dump_spots, crushers };
+  const { luck } = text;
+  if (luck.on && luck.shifts.trim() && !/^[1-9]\d*$/.test(luck.shifts.trim())) return "Random shifts must be a whole number above 0.";
+  const part: FleetPart = { hauls, dump_spots, crushers, shifts: luck.on ? Number(luck.shifts.trim() || SHIFTS) : 0 };
+  if (luck.on) Object.assign(part, { seed: luck.seed, show: luck.show });
   for (const [name, typed, what] of [
     ["hours", text.hours, "Shift length"],
     ["availability_percent", text.availability, "Availability"],

@@ -1603,3 +1603,78 @@ So Bingham's own limit does not slow these 30 trucks, but the smaller crusher wo
 166 passed. `npm run build`: succeeded.
 
 **Open question:** should one shovel send its trucks to the waste dump by default?
+
+## 2026-12-31: Task 28, ore and waste by default, and random variation
+
+**Decided by the owner, in this order, each with its own tests and push**
+1. Ore and waste by default, and random variation (this task).
+2. Traffic: no overtaking and a safe gap.
+3. Rockfalls, clicked or random. A road closes and trucks take another way or wait. AI is not used to make or predict them.
+4. Dispatch: fixed trucks against "least waiting", compared with the best fixed split on the same random shifts.
+   Also a control room panel.
+5. Cost per tonne, with prices that can be changed.
+6. An AI dispatch experiment, compared with the simple rules.
+
+**Ore and waste**
+- With several shovels, a crusher and a waste dump, the last shovel on the map now sends its trucks to the waste dump.
+  On Bingham Canyon that is shovel south high. That it digs waste is assumed, and the page says so in red.
+
+**Random variation: options**
+- A. One random factor for the whole round trip. Simple, but it cannot say where a delay comes from.
+- B. Separate differences for getting in place, loading, driving, dumping and payload. **Chosen.**
+- C. Breakdowns as well. Left for later.
+
+**How it works**
+- Source: Enkhchuluun, Batgerel and Ping 2023, Tables 8 and 10 (smallest, average and largest seconds), from Cat 785
+  trucks at a coal mine: https://www.scirp.org/pdf/ijg_2023081610254581.pdf
+- Each time is the planned one multiplied by a random number from a triangle that keeps the measured smallest, average
+  and largest value. The triangle shape, and using these shares for a Cat 777, are assumed.
+- HARP's planned drive is already the fastest safe one, so it stands for the smallest measured drive. A random drive
+  takes 1 to 1.30 times as long, 1.12 on average, and is never faster.
+- Each bucket holds up to 7% more or less. Assumed: no measurement between buckets was found.
+- Every truck has its own row of random numbers. Two plans can be compared with the same luck.
+- 30 shifts are played. The page shows the average, the range that 8 in 10 fell in, and plays the typical, lowest or
+  highest one. The same seed gives the same shifts.
+- With a blast, a truck must be clear both at its fastest and at its slowest, because nobody knows before a drive.
+
+**Measured (Bingham Canyon, 10 trucks at each shovel, 8 hours)**
+
+| | Tonnes | Change |
+|---|---|---|
+| Planned times | 26,804 | |
+| Every drive at its average time, nothing random | 24,132 | -10.0% |
+| Average of 30 random shifts | 23,249 | -13.3% |
+
+- 8 in 10 of the shifts moved 23,119 to 23,405 t. 16,346 t of the average is ore and 6,903 t is waste.
+- So most of the loss is slower driving. The rest is mainly longer queues: over 100 shifts, the average wait at shovel
+  east went from 59 s with planned times to 128 s.
+- With all three shovels at the crusher: 25,134 t planned, 22,247 t on average.
+- Ways round a closed road, for the rockfall task: on the loaded routes to the crusher, 7 of 14 roads from shovel east,
+  10 of 20 from south low and 11 of 20 from south high have another way.
+
+**Problems and fixes**
+- An answer with a blast took 9.3 s. Trial runs now stop when the area opens, because nothing later can catch a truck,
+  and the tables of other truck numbers use 5 shifts for each row instead of 10. The same answer took 5.3 s, with the
+  same tonnes. Single measurements on one computer.
+- Correction to what was said in the discussion: delays do not all lean late. In this data, loading and dumping lean
+  early, and driving and getting in place lean late.
+
+**Known limits**
+- The range is narrow because hundreds of independent small differences cancel out. Real shifts differ more: breakdowns,
+  weather and a slow driver last for hours. The page says so.
+- The table rows are averages of 5 shifts, so the row for the present number of trucks differs a little from the total.
+
+**Checks:** sample averages and limits match the paper's figures. One truck, a hopper with uneven loads and the summary
+match sums by hand. A hopper is never overfilled. In 30 random mines no truck is inside a closed blast area at its random
+speed. With no variation all older tests still give the same answers. In the browser: Bingham Canyon flat and 3D, a
+blast, the example map and a phone-sized screen.
+
+**Files:** added `harp/luck.py`, `harp/data/variation.json`, `tests/test_luck.py`. Changed `harp/fleet.py`, `harp/blast.py`,
+`harp/cli.py`, `api/main.py`, `README.md`, `tests/test_api.py`, `tests/test_blast.py`, `tests/test_cli.py`,
+`tests/test_fleet.py`, and in `web/src`: `FleetPanel.tsx`, `Player.tsx`, `api.ts`, `fleet.ts`, `fleet.test.ts`,
+`playback.ts`, `playback.test.ts`, `styles.css`.
+
+**Commands and results:** `python -m pytest -q`: 671 passed, 1 expected failure (road 2). `npm test`: 171 passed.
+`npm run build`: succeeded.
+
+**Next:** traffic, with no overtaking and a safe gap.

@@ -90,6 +90,11 @@ summary { cursor: pointer; min-height: 1.75rem; }
 
 .results { display: grid; gap: 0.9rem; min-height: 9rem; align-content: start; }
 .rock .pair { align-items: end; }
+.spread { display: block; width: 100%; margin-top: 0.4rem; }
+.spread rect { fill: #fdeebc; }
+.spread line { stroke: var(--ink); stroke-opacity: 0.45; stroke-width: 1; }
+.spread .mean { stroke-opacity: 1; stroke-width: 2.5; }
+.spread-ends { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--soft-ink); }
 .load-facts { display: grid; gap: 0.4rem; }
 .load-facts h2 { font-size: 1rem; font-weight: 600; }
 .load-facts dl { margin: 0; font-variant-numeric: tabular-nums; }

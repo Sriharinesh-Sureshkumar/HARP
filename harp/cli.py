@@ -14,9 +14,11 @@ import sys
 from harp import checker
 from harp.blast import Blast
 from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
-from harp.fleet import Crusher, Shift, plan_hauls, run, try_trucks, with_blast, with_crushers
+from harp.fleet import (MOST_SHIFTS, TABLE_SHIFTS, Crusher, Shift, lucks, plan_hauls, run_many, summary, try_trucks, with_blast,
+                        with_crushers)
 from harp.fuel import fuel_used
 from harp.loader import load_bingham, load_map
+from harp.luck import NORMAL_SHIFTS
 from harp.loading import FILL, Loading, LoadingError, count
 from harp.network import MapError
 from harp.truck import load_truck
@@ -90,6 +92,9 @@ def build_parser():
                        help="share of the shift that is worked. Normally 100, the best case")
     fleet.add_argument("--dump-spots", nargs=2, action="append", default=[], metavar=("DUMP", "NUMBER"),
                        help="trucks that can dump there at once. Normally 1")
+    fleet.add_argument("--shifts", type=int, default=NORMAL_SHIFTS, metavar="NUMBER",
+                       help=f"random shifts to play, up to {MOST_SHIFTS}. Normally {NORMAL_SHIFTS}. 0: every load and drive takes its planned time")
+    fleet.add_argument("--seed", type=int, default=1, metavar="NUMBER", help="another number gives other random shifts. Normally 1")
     fleet.add_argument("--blast", nargs=2, metavar=("PLACE", "MINUTE"),
                        help="a planned blast at a place, or at a spot such as 250,-40, some minutes into the shift")
     fleet.add_argument("--blast-clear", type=positive, default=Blast.clear_m, metavar="METRES",
@@ -219,15 +224,21 @@ def show_fleet(options):
     wanted = [(shovel, dump, whole(trucks, "The trucks")) for shovel, dump, trucks in options.haul]
     hauls = plan_hauls(loaded, empty, wanted, shift)
     shift = with_crushers(shift, network, hauls, limits)
-    without = run(truck, hauls, filled, shift)
+    chances = lucks(filled, options.shifts, options.seed)
+    without = run_many(truck, hauls, filled, shift, chances)
     if options.blast:
         shift = with_blast(shift, planned_blast(options, network), hauls, (loaded, empty))
-    result = run(truck, hauls, filled, shift) if options.blast else without
+    results = run_many(truck, hauls, filled, shift, chances) if options.blast else without
+    seen = summary(results)
+    result = results[seen.typical]
 
     print(f"{network.name}\n{truck.name}, {options.driving} driving")
     print(f"Load: {filled.payload_t:.1f} t in {count(filled.passes)}")
     show_warnings(filled)
     print(f"Shift: {shift.hours:g} h, with {shift.seconds / 3600:g} h worked")
+    if options.shifts:
+        print(f"\n{options.shifts} random shifts: {seen.mean:,.0f} t on average. 8 in 10 moved {seen.low:,.0f} to {seen.high:,.0f} t")
+        print("Everything below is the shift closest to the average")
     for i, ((_, _, trucks), h) in enumerate(zip(wanted, result.hauls)):
         print(f"\n{h.haul.shovel} to {h.haul.dump}, {h.haul.trucks} of {trucks} trucks working")
         print(f"  {'Moved':<21}{h.tonnes:,.0f} t in {h.trips} trips, {h.solid_m3:,.0f} m3 solid")
@@ -237,10 +248,11 @@ def show_fleet(options):
         print(f"  {'Average wait':<21}{h.shovel_wait_seconds / 60:.1f} min at the shovel, {h.dump_wait_seconds / 60:.1f} min at the dump")
         print(f"  {'Fuel':<21}{h.fuel.middle:,.0f} L ({h.fuel.low:,.0f} to {h.fuel.high:,.0f})")
         print("  Trucks   Tonnes, whole fleet   Shovel busy   Time waiting")
-        for trucks, other in try_trucks(truck, hauls, filled, shift, i):
-            o = other.hauls[i]
-            print(f"  {trucks:>6}   {other.tonnes:>19,.0f}   {o.shovel_busy_percent:>10.0f}%   {o.waiting_percent:>11.0f}%"
-                  + ("   now" if trucks == h.haul.trucks else ""))
+        for row in try_trucks(truck, hauls, filled, shift, i, chances):
+            print(f"  {row.trucks:>6}   {row.tonnes:>19,.0f}   {row.shovel_busy_percent:>10.0f}%   {row.waiting_percent:>11.0f}%"
+                  + ("   now" if row.trucks == h.haul.trucks else ""))
+        if options.shifts > 1:
+            print(f"  Averages of {min(options.shifts, TABLE_SHIFTS)} random shifts")
     print(f"\nWhole fleet: {result.tonnes:,.0f} t in {result.trips} trips, {result.solid_m3:,.0f} m3 solid, "
           f"{result.fuel.middle:,.0f} L ({result.fuel.low:,.0f} to {result.fuel.high:,.0f})")
     for dump, busy in result.dump_busy_percent.items():
@@ -252,7 +264,7 @@ def show_fleet(options):
         print(f"  Blast at {options.blast[0]}, {float(options.blast[1]):g} min into the shift: closed for "
               f"{options.blast_before + options.blast_after:g} min, {options.blast_clear:g} m around it\n"
               f"    {result.held_trucks} trucks waited for it, {result.held_seconds / 3600:.1f} truck-hours in all. "
-              f"Without it: {without.tonnes:,.0f} t")
+              f"Without it: {summary(without).mean:,.0f} t{' on average' if options.shifts else ''}")
     for note in result.notes:
         print(f"  Note: {note}")
     if shift.availability_percent == shift.utilisation_percent == 100:

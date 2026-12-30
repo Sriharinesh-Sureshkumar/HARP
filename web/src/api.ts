@@ -125,7 +125,12 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   hours?: number;
   availability_percent?: number;
   utilisation_percent?: number;
+  shifts?: number; // random shifts to play. 0: every trip takes its planned time
+  seed?: number;
+  show?: ShownShift; // which of them to describe in full
 }
+
+export type ShownShift = "typical" | "lowest" | "highest";
 
 export interface CrusherResult {
   rate_t_per_h: number;
@@ -170,8 +175,22 @@ export interface FleetResult {
   notes: string[];
   hauls: HaulResult[];
   routes: { loaded: DrivenRoute; empty: DrivenRoute }[]; // for each haul
-  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave, go
+  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave, go, ready, drive, tonnes
+  random?: RandomShifts | null; // null when every trip takes its planned time
+  moved_to?: Record<string, number>; // tonnes to each dump, on average over the random shifts
   blast?: BlastResult | null;
+}
+
+/** Tonnes moved in each of the random shifts. 8 in 10 are between low and high. */
+export interface RandomShifts {
+  shifts: number;
+  seed: number;
+  show: ShownShift;
+  table_shifts: number; // how many of them are behind each row of other_numbers
+  tonnes: number[];
+  mean: number;
+  low: number;
+  high: number;
 }
 
 export interface BlastResult {
@@ -183,7 +202,7 @@ export interface BlastResult {
   opens_seconds: number;
   held_trucks: number;
   held_seconds: number; // for all trucks together
-  tonnes_without: number;
+  tonnes_without: number; // on average, if there are random shifts
 }
 
 /** The API answered, but could not do what was asked. */

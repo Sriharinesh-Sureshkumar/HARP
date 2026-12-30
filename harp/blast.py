@@ -6,7 +6,7 @@ beside the road, so the next truck can use its place.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 
 from harp.compare import PlanError
@@ -61,6 +61,13 @@ class Closure:
     drives: tuple  # for each haul: (loaded Drive, empty Drive)
     apart_s: float = APART_S
     truck_gap_m: float = TRUCK_GAP_M  # from one queued truck's nose to the next one's. The website draws the same
+
+    def for_slow_drives(self, slowest):
+        """The same closure when a drive may take up to this many times longer. Nobody knows before a drive how
+        slow it will be, so a truck must be clear both at its fastest and at its slowest."""
+        def widen(drive):
+            return replace(drive, inside=tuple((start, end * slowest) for start, end in drive.inside))
+        return replace(self, drives=tuple((widen(loaded), widen(empty)) for loaded, empty in self.drives))
 
     def go(self, inside, ready):
         """The first moment from "ready" on when a drive can start and never be inside while closed."""

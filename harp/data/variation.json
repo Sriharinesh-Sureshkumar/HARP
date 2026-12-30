@@ -1,0 +1,21 @@
+{
+  "note": "How much truck times differ from one trip to the next. Seconds measured on Cat 785 trucks and an R9250 excavator at the Ukhaa Khudag coal mine, not on a Cat 777. Using their shares for a 777, and the triangle shape between the smallest, average and largest value, are our own choices.",
+  "source": {
+    "title": "Enkhchuluun, Batgerel and Ping, Cycle Time Analysis of Open Pit Mining Dump Trucks, International Journal of Geosciences 14, 2023, Tables 8 and 10",
+    "url": "https://www.scirp.org/pdf/ijg_2023081610254581.pdf"
+  },
+  "seconds": {
+    "to_load": { "least": 8, "average": 29.45, "most": 68 },
+    "load": { "least": 81, "average": 127.38, "most": 165 },
+    "to_dump": { "least": 10, "average": 26.6, "most": 56 },
+    "dump": { "least": 22, "average": 52.5, "most": 70 },
+    "drive": { "least": 445.9975, "average": 501.42, "most": 580.7639 }
+  },
+  "drive_note": "HARP's own drive time is the fastest that the safe limits allow, so it stands for the smallest measured time. A random drive is never faster than it.",
+  "bucket": {
+    "percent": 7,
+    "note": "Assumed: each bucket holds up to 7% more or less than the average one. It is the same width as the 81 to 93% bucket fill in loading.json, which was measured between mines and blasts, not between buckets."
+  },
+  "shifts": 30,
+  "shifts_note": "Our choice: how many random shifts are normally played."
+}

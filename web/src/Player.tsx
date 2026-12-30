@@ -112,7 +112,7 @@ export function TruckCard({ show, onLook }: { show: FleetShow; onLook: (truck: s
   useClock(clock);
   const truck = playback.trucks[picked];
   if (!truck) return null;
-  const { doing, kmh, fill, trips } = stateAt(truck, clock.time, playback.timing);
+  const { doing, kmh, fill, trips, tonnes } = stateAt(truck, clock.time, playback.timing);
   const haul = playback.hauls[truck.haul]!;
   return (
     <aside className="details truck-card" aria-label="Followed truck">
@@ -121,7 +121,7 @@ export function TruckCard({ show, onLook }: { show: FleetShow; onLook: (truck: s
       <dl>
         <div><dt>Now</dt><dd>{doing}</dd></div>
         <div><dt>Speed</dt><dd>{Math.round(kmh)} km/h</dd></div>
-        <div><dt>Load</dt><dd>{(fill * playback.timing.payload).toFixed(1)} t</dd></div>
+        <div><dt>Load</dt><dd>{(fill * tonnes).toFixed(1)} t</dd></div>
         <div><dt>Trips done</dt><dd>{trips}</dd></div>
       </dl>
       <LookBoxes name={show.names[picked]!} usual={truck.name} colour={show.colours[picked]!} onLook={(look) => onLook(truck.id, look)} />

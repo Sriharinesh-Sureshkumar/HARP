@@ -25,9 +25,10 @@ import harp
 from harp.blast import Blast
 from harp.checker import check
 from harp.compare import PlanError, compare, fill, find_place, prepare, quickest, usual_load
-from harp.fleet import MOST_HAULS, Shift, plan_hauls, run, try_trucks, with_blast, with_crushers
+from harp.fleet import MOST_HAULS, TABLE_SHIFTS, Shift, lucks, plan_hauls, run_many, summary, try_trucks, with_blast, with_crushers
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
+from harp.luck import NORMAL_SHIFTS
 from harp.network import MapError
 from harp.truck import load_truck
 
@@ -118,6 +119,9 @@ class FleetRequest(DriveRequest):
     dump_spots: dict[str, int] = Field(default_factory=dict, max_length=MOST_HAULS, description="Trucks that can dump at once. Normally 1.")
     crushers: dict[str, CrusherRequest] = Field(default_factory=dict, max_length=MOST_HAULS, description="Limits of the crushers in use.")
     blast: BlastRequest | None = None
+    shifts: int = Field(NORMAL_SHIFTS, description="Random shifts to play. 0: every load and drive takes its planned time.")
+    seed: int = Field(1, ge=0, le=1_000_000_000, description="Another number gives other random shifts.")
+    show: Literal["typical", "lowest", "highest"] = Field("typical", description="Which of the random shifts to describe in full.")
 
 
 class CheckRequest(Limits):
@@ -268,10 +272,20 @@ def fleet(request: FleetRequest):
         without = shift
         if request.blast:
             shift = with_blast(shift, Blast(**request.blast.model_dump()), hauls, trips)
-    result = run(truck, hauls, filled, shift)
+    chances = lucks(filled, request.shifts, request.seed)
+    results = run_many(truck, hauls, filled, shift, chances)
+    seen = summary(results)
+    result = results[getattr(seen, request.show)]
+    moved_to = {place: sum(h.tonnes for r in results for h in r.hauls if h.haul.dump == place) / len(results)
+                for place in result.dump_busy_percent}
     return {
         "loading": describe_load(filled), "worked_hours": round(shift.seconds / 3600, 3),
         "tonnes": round(result.tonnes, 1), "solid_m3": round(result.solid_m3, 1), "trips": result.trips,
+        # Every random shift. The rest of this answer describes only one of them.
+        "random": {"shifts": request.shifts, "seed": request.seed, "show": request.show,
+                   "table_shifts": min(request.shifts, TABLE_SHIFTS), "tonnes": [round(r.tonnes, 1) for r in results],
+                   "mean": round(seen.mean, 1), "low": round(seen.low, 1), "high": round(seen.high, 1)} if request.shifts else None,
+        "moved_to": {place: round(tonnes, 1) for place, tonnes in moved_to.items()},  # an average over the random shifts
         "fuel_litres": describe_fuel(result.fuel),
         "dump_busy_percent": {dump: round(busy, 1) for dump, busy in result.dump_busy_percent.items()},
         "crushers": {place: {"rate_t_per_h": c.limits.rate_t_per_h, "hopper_t": c.limits.hopper_t, "crushed_t": round(c.crushed_t, 1),
@@ -280,7 +294,7 @@ def fleet(request: FleetRequest):
         "blast": request.blast and {
             **request.blast.model_dump(), "closes_seconds": shift.closure.closes, "opens_seconds": shift.closure.opens,
             "held_trucks": result.held_trucks, "held_seconds": round(result.held_seconds, 1),
-            "tonnes_without": round(run(truck, hauls, filled, without).tonnes, 1)},
+            "tonnes_without": round(summary(run_many(truck, hauls, filled, without, chances)).mean, 1)},  # on average
         "notes": result.notes,
         "hauls": [{
             "shovel": h.haul.shovel, "dump": h.haul.dump, "trucks": trucks, "working": h.haul.trucks,
@@ -289,16 +303,17 @@ def fleet(request: FleetRequest):
             "round_trip_seconds": round(h.round_trip_seconds, 1), "shovel_busy_percent": round(h.shovel_busy_percent, 1),
             "shovel_wait_seconds": round(h.shovel_wait_seconds, 1), "dump_wait_seconds": round(h.dump_wait_seconds, 1),
             "waiting_percent": round(h.waiting_percent, 1),
-            "other_numbers": [{"working": number, "tonnes": round(other.tonnes, 1),
-                               "shovel_busy_percent": round(other.hauls[i].shovel_busy_percent, 1),
-                               "waiting_percent": round(other.hauls[i].waiting_percent, 1)}
-                              for number, other in try_trucks(truck, hauls, filled, shift, i)],
+            "other_numbers": [{"working": row.trucks, "tonnes": round(row.tonnes, 1),
+                               "shovel_busy_percent": round(row.shovel_busy_percent, 1),
+                               "waiting_percent": round(row.waiting_percent, 1)}
+                              for row in try_trucks(truck, hauls, filled, shift, i, chances)],
         } for i, ((_, _, trucks), h) in enumerate(zip(wanted, result.hauls))],
         "note": "Prototype estimate. Not for real operating or safety decisions.",
         # Enough for the website to show where every truck is at any moment.
         "routes": routes,
-        "visit_columns": ["truck", "at_shovel", "arrive", "start", "leave", "go"],
-        "visits": [[v.truck, int(v.at_shovel), round(v.arrive, 2), round(v.start, 2), round(v.leave, 2), round(v.go, 2)] for v in result.visits],
+        "visit_columns": ["truck", "at_shovel", "arrive", "start", "leave", "go", "ready", "drive", "tonnes"],
+        "visits": [[v.truck, int(v.at_shovel), round(v.arrive, 2), round(v.start, 2), round(v.leave, 2), round(v.go, 2),
+                    round(v.ready, 2), round(v.drive, 2), round(v.tonnes, 1)] for v in result.visits],
     }
 
 

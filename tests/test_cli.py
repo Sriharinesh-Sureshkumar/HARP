@@ -61,6 +61,14 @@ def test_fleet(capsys):
     assert code == 1 and "whole number, not 'some'" in err
 
 
+def test_fleet_plays_random_shifts(capsys):
+    ask = ("fleet", "--haul", "shovel 1", "crusher", 4, *SMALL)
+    _, out, _ = run(capsys, *ask, "--shifts", 5)
+    assert "5 random shifts:" in out and "Averages of 5 random shifts" in out
+    assert run(capsys, *ask, "--shifts", 5)[1] == out != run(capsys, *ask, "--shifts", 5, "--seed", 2)[1]
+    assert "random" not in run(capsys, *ask, "--shifts", 0)[1]
+
+
 def test_closing_a_road_changes_the_plan(capsys):
     trip = ("route", "shovel_east", "waste_dump_north_east", "--roads")
     _, before, _ = run(capsys, *trip)

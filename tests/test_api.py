@@ -89,12 +89,12 @@ def test_impossible_loading_is_explained(loading, message):
     assert message in problems(client.post("/api/plan", json={**SMALL_TRIP, "loading": loading}))
 
 
-FLEET = {"hauls": [{"shovel": "shovel_east", "dump": "crusher", "trucks": 12}]}
+FLEET = {"hauls": [{"shovel": "shovel_east", "dump": "crusher", "trucks": 12}], "shifts": 0}
 
 
 def test_fleet_matches_the_harp_command(capsys):
     data = client.post("/api/fleet", json=FLEET).json()
-    harp_command(["fleet", "--haul", "shovel_east", "crusher", "12"])
+    harp_command(["fleet", "--haul", "shovel_east", "crusher", "12", "--shifts", "0"])
     printed = capsys.readouterr().out
     haul = data["hauls"][0]
     assert f"{data['tonnes']:,.0f} t in {data['trips']} trips" in printed
@@ -126,13 +126,29 @@ def test_a_blast_closes_the_ground_and_the_answer_says_what_it_cost():
     assert (blast["clear_m"], blast["closes_seconds"], blast["opens_seconds"]) == (500, 210 * 60, 270 * 60)
     assert blast["held_trucks"] > 0 and data["tonnes"] < blast["tonnes_without"]
     assert blast["tonnes_without"] == client.post("/api/fleet", json=FLEET).json()["tonnes"]
-    assert any(go > leave for *_, leave, go in data["visits"])
+    assert any(v[5] > v[4] for v in data["visits"])
     refused = client.post("/api/fleet", json={**FLEET, "blast": {"x": x, "y": y, "minute": 10}})
     assert refused.status_code == 422 and "at least 30 minutes" in refused.json()["problems"][0]
 
 
+def test_random_shifts_give_a_range_and_one_shift_in_full(capsys):
+    request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL, "shifts": 12}
+    planned = client.post("/api/fleet", json={**request, "shifts": 0}).json()
+    data = client.post("/api/fleet", json=request).json()
+    assert planned["random"] is None
+    seen = data["random"]
+    assert len(seen["tonnes"]) == 12 and min(seen["tonnes"]) <= seen["low"] <= seen["mean"] <= seen["high"] <= max(seen["tonnes"])
+    assert data["moved_to"]["crusher"] == pytest.approx(seen["mean"], abs=0.2)
+    assert data["tonnes"] == min(seen["tonnes"], key=lambda t: abs(t - seen["mean"]))
+    for show, most in (("lowest", min), ("highest", max)):
+        assert client.post("/api/fleet", json={**request, "show": show}).json()["tonnes"] == most(seen["tonnes"])
+    assert client.post("/api/fleet", json=request).json() == data  # the same seed, the same shifts
+    assert client.post("/api/fleet", json={**request, "seed": 2}).json()["random"]["tonnes"] != seen["tonnes"]
+    assert "whole number from 0 to 100" in problems(client.post("/api/fleet", json={**request, "shifts": 101}))
+
+
 def test_fleet_on_your_own_map_with_a_shorter_shift():
-    request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL}
+    request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL, "shifts": 0}
     full = client.post("/api/fleet", json=request).json()
     less = client.post("/api/fleet", json={**request, "availability_percent": 75, "utilisation_percent": 50,
                                            "dump_spots": {"crusher": 2}}).json()
@@ -141,7 +157,7 @@ def test_fleet_on_your_own_map_with_a_shorter_shift():
 
 
 def test_a_crusher_limit_holds_the_fleet_back():
-    request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL}
+    request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL, "shifts": 0}
     normal = client.post("/api/fleet", json=request).json()
     slow = client.post("/api/fleet", json={**request, "crushers": {"crusher": {"rate_t_per_h": 200}}}).json()
     assert normal["crushers"]["crusher"]["rate_t_per_h"] == 2354 and normal["crushers"]["crusher"]["hopper_t"] == 145

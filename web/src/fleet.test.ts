@@ -9,14 +9,30 @@ const mine: MineMap = {
   places: [place("crusher", "crusher"), place("a", "shovel"), place("b", "shovel"), place("tip", "dump")],
 };
 
-it("starts every shovel with example trucks and the first dump", () =>
+const luck = { shifts: 30, seed: 1, show: "typical" };
+
+it("starts every shovel with example trucks. The last one digs waste", () =>
   expect(readFleet(EMPTY, mine)).toEqual({
-    hauls: [{ shovel: "a", dump: "crusher", trucks: 10 }, { shovel: "b", dump: "crusher", trucks: 10 }], dump_spots: {}, crushers: {} }));
+    hauls: [{ shovel: "a", dump: "crusher", trucks: 10 }, { shovel: "b", dump: "tip", trucks: 10 }], dump_spots: {}, crushers: {}, ...luck }));
+
+it("sends everything to the one dump there is, and a single shovel's rock to the crusher", () => {
+  const without = (id: string) => ({ ...mine, places: mine.places.filter((p) => p.id !== id) });
+  expect(readFleet(EMPTY, without("tip"))).toMatchObject({ hauls: [{ dump: "crusher" }, { dump: "crusher" }] });
+  expect(readFleet(EMPTY, without("crusher"))).toMatchObject({ hauls: [{ dump: "tip" }, { dump: "tip" }] });
+  expect(readFleet(EMPTY, without("b"))).toMatchObject({ hauls: [{ shovel: "a", dump: "crusher" }] });
+});
+
+it("asks for no random shifts when trips are all the same", () => {
+  const read = (change: Partial<typeof EMPTY.luck>) => readFleet({ ...EMPTY, luck: { ...EMPTY.luck, ...change } }, mine);
+  expect(read({ on: false, shifts: "x" })).toMatchObject({ shifts: 0 });
+  expect(read({ shifts: "12", show: "lowest" })).toMatchObject({ shifts: 12, show: "lowest" });
+  expect(read({ shifts: "0" })).toContain("above 0");
+});
 
 it("leaves out a shovel without trucks, and dump spots nobody uses", () =>
   expect(readFleet({
     ...EMPTY, hours: "10", hauls: { a: { dump: "tip", trucks: "4" }, b: { dump: "crusher", trucks: "0" } }, spots: { tip: "2", crusher: "x" },
-  }, mine)).toEqual({ hauls: [{ shovel: "a", dump: "tip", trucks: 4 }], dump_spots: { tip: 2 }, crushers: {}, hours: 10 }));
+  }, mine)).toEqual({ hauls: [{ shovel: "a", dump: "tip", trucks: 4 }], dump_spots: { tip: 2 }, crushers: {}, hours: 10, ...luck }));
 
 it("sends only the crusher limits that were typed, for crushers in use", () => {
   const crushers = { crusher: { rate: "900", hopper: " " } };

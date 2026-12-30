@@ -87,8 +87,14 @@ shovel or dump until they can stay clear:
 The normal clearance is 500 m, from a circular of India's mine safety regulator (DGMS). Closing 30 minutes before
 and opening 30 minutes after are assumed. This is not a blast design: never use it to choose a safe distance.
 
-It is simplified: trucks do not hold each other up on the road, every load takes the same time, and
-nothing breaks down in the middle of a shift.
+No two trips take the same time, so HARP plays 30 random shifts and shows their average and the range that 8 in 10
+fell in. The smallest, average and largest times come from Cat 785 trucks at a coal mine
+([Enkhchuluun and others, 2023](https://www.scirp.org/pdf/ijg_2023081610254581.pdf)). Using them for a Cat 777, and how
+much each bucket differs, are assumed. A random drive is never faster than the planned safe one. `--seed 2` gives other
+shifts and `--shifts 0` gives planned times only.
+
+It is simplified: trucks do not hold each other up on the road, and nothing breaks down in the middle of a
+shift. Real shifts differ more than the range shown.
 
 ## Use your own map
 

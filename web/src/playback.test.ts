@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FleetResult, MineMap } from "./api";
-import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, laneOf, letter, lookOf, queues, stateAt } from "./playback";
+import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, hopperAt, laneOf, letter, lookOf, queues, stateAt } from "./playback";
 import { ruleWidth } from "./width";
 
 // A straight road 1,000 m east. Loaded trucks take 100 s and empty trucks 50 s.
@@ -138,5 +138,32 @@ describe("a planned blast", () => {
         expect(closedOff(waiting.blast, a.x, a.y, time)).toBe(false);
         expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(4);
       }
+  });
+});
+
+describe("a shift where trips differ", () => {
+  // In place in 20 s, loading 60 s, driving 1.5 times slower. Then 5 s and 30 s at the dump, and two spots there.
+  const varied = buildPlayback({
+    ...result, crushers: { d: { rate_t_per_h: 3600, hopper_t: 200 } },
+    visits: [[0, 1, 0, 0, 80, 80, 20, 150, 84], [1, 1, 0, 80, 130, 130, 90, 100, 76], [0, 0, 230, 230, 275, 275, 245, 75, 84],
+      [1, 0, 230, 230, 255, 255, 235, 50, 76], [1, 1, 305, 305, 355, 355, 315, 100, 80]],
+  } as unknown as FleetResult, mine, { d: 2 });
+  const spot = (truck: number, time: number) => stateAt(varied.trucks[truck]!, time, varied.timing);
+  it("uses each visit's own times, load and speed", () => {
+    expect([19, 21, 79, 81].map((time) => spot(0, time).doing)).toEqual(["getting in place to load", "loading", "loading", "driving loaded"]);
+    expect(spot(0, 155).x).toBeCloseTo(500); // half way after 75 of 150 s
+    expect(spot(0, 155).kmh).toBeCloseTo(24);
+    expect([spot(0, 155).tonnes, spot(1, 180).tonnes]).toEqual([84, 76]);
+  });
+  it("puts trucks that dump together on different spots, even when the later one leaves first", () => {
+    const [a, b] = [spot(0, 246), spot(1, 246)];
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(5);
+    const { leave } = varied.stops.get("d")!;
+    expect(leave).toEqual([255, 275]);
+  });
+  it("fills the hopper with each load's own tonnes", () => {
+    const hopper = varied.hoppers.get("d")!; // 1 t/s
+    expect(hopperAt(hopper, 235)).toBeCloseTo(76);
+    expect(hopperAt(hopper, 245)).toBeCloseTo(76 - 10 + 84);
   });
 });

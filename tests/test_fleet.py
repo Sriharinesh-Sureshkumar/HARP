@@ -190,10 +190,11 @@ def test_a_hopper_matches_the_simulator_that_ticks_every_second(seed):
 def test_trying_other_numbers_leaves_the_other_shovels_alone():
     hauls = [replace(HAUL, trucks=3), replace(HAUL, shovel="t", dump="e", trucks=2)]
     rows = try_trucks(TRUCK, hauls, LOAD, Shift(hours=1), 0)
-    assert 3 in [n for n, _ in rows]
-    for trucks, result in rows:
-        assert [h.haul.trucks for h in result.hauls] == [trucks, 2]
-    tonnes = [result.tonnes for _, result in rows]
+    assert 3 in [row.trucks for row in rows]
+    for row in rows:
+        alone = run(TRUCK, [replace(hauls[0], trucks=row.trucks), hauls[1]], LOAD, Shift(hours=1))
+        assert row.tonnes == pytest.approx(alone.tonnes) and row.shovel_busy_percent == pytest.approx(alone.hauls[0].shovel_busy_percent)
+    tonnes = [row.tonnes for row in rows]
     assert tonnes == sorted(tonnes)
 
 

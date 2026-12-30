@@ -50,6 +50,21 @@ and dumping time, here, in `harp route` and on the website. The starting values 
 Bingham Canyon's: crushed stone, a Cat 992 loader with an assumed bucket, and times measured on a
 bigger truck, the Cat 785. Sources are in `harp/data/loading.json`.
 
+### Simulate a shift
+
+`harp fleet` gives each shovel its own trucks and simulates a shift with queues at the shovels and dumps.
+
+```powershell
+.venv\Scripts\harp fleet --haul shovel_east crusher 12 --haul shovel_south_low crusher 18 --availability 85
+```
+
+It shows tonnes, solid rock, fuel, waiting time and the match factor (above 1, trucks queue for the
+shovel; below 1, the shovel waits for trucks). It also tries other numbers of trucks, to show where
+adding more stops helping. On the website, choose **A shift**.
+
+It is simplified: trucks do not hold each other up on the road, every load takes the same time, and
+nothing breaks down in the middle of a shift.
+
 ## Use your own map
 
 HARP reads maps from a spreadsheet (CSV) or its own JSON format, and explains what

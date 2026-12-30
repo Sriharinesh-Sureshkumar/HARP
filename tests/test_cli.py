@@ -52,6 +52,13 @@ def test_a_lighter_load_is_faster(capsys):
     assert "21.8 t in 1 pass" in light and "Trucks run light" in light and light != normal
 
 
+def test_fleet(capsys):
+    code, out, _ = run(capsys, "fleet", "--haul", "shovel 1", "crusher", 4, "--availability", 75, "--dump-spots", "crusher", 2, *SMALL)
+    assert code == 0 and "3 of 4 trucks working" in out and "Match factor" in out and "best case" not in out
+    code, _, err = run(capsys, "fleet", "--haul", "shovel 1", "crusher", "some", *SMALL)
+    assert code == 1 and "whole number, not 'some'" in err
+
+
 def test_closing_a_road_changes_the_plan(capsys):
     trip = ("route", "shovel_east", "waste_dump_north_east", "--roads")
     _, before, _ = run(capsys, *trip)

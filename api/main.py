@@ -9,6 +9,7 @@ Nothing a user sends is stored. A user's own map is sent with every request.
 import json
 import os
 import threading
+from contextlib import contextmanager
 from functools import lru_cache
 from importlib.resources import files
 from typing import Literal
@@ -22,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import harp
 from harp.checker import check
 from harp.compare import PlanError, compare, fill, find_place, prepare, usual_load
+from harp.fleet import MOST_HAULS, Shift, plan_hauls, run, try_trucks
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
 from harp.network import MapError
@@ -67,16 +69,35 @@ class LoadingRequest(Limits):
     dump_seconds: float | None = Field(None, allow_inf_nan=False)
 
 
-class PlanRequest(Limits):
-    start: str = Field(max_length=200)
-    end: str = Field(max_length=200)
+class DriveRequest(Limits):
+    """What every kind of plan needs."""
     map: dict | None = Field(None, description="A HARP map. Leave out for Bingham Canyon.")
-    load: Literal["loaded", "empty"] | None = Field(None, description="Normally loaded from a shovel, otherwise empty.")
     driving: Literal["safe", "ultra-safe"] = "safe"
     speed_limit_kmh: float | None = Field(None, gt=0, le=100, allow_inf_nan=False)
     max_grade_percent: float | None = Field(None, gt=0, le=30, allow_inf_nan=False)
     closed: list[str] = Field(default_factory=list, max_length=1000, description="Road ids to close for this plan.")
     loading: LoadingRequest = Field(default_factory=LoadingRequest)
+
+
+class PlanRequest(DriveRequest):
+    start: str = Field(max_length=200)
+    end: str = Field(max_length=200)
+    load: Literal["loaded", "empty"] | None = Field(None, description="Normally loaded from a shovel, otherwise empty.")
+
+
+class HaulRequest(Limits):
+    shovel: str = Field(max_length=200)
+    dump: str = Field(max_length=200)
+    trucks: int
+
+
+class FleetRequest(DriveRequest):
+    """A shift. The limits are in harp/fleet.py."""
+    hauls: list[HaulRequest] = Field(min_length=1, max_length=MOST_HAULS)
+    hours: float = Field(Shift.hours, allow_inf_nan=False)
+    availability_percent: float = Field(100, allow_inf_nan=False, description="Share of the trucks not broken down.")
+    utilisation_percent: float = Field(100, allow_inf_nan=False, description="Share of the shift that is worked.")
+    dump_spots: dict[str, int] = Field(default_factory=dict, max_length=MOST_HAULS, description="Trucks that can dump at once. Normally 1.")
 
 
 class CheckRequest(Limits):
@@ -198,25 +219,76 @@ def plan(request: PlanRequest):
     network = BINGHAM if request.map is None else read_map(request.map)
     load = request.load or usual_load(find_place(network, request.start))
     find_place(network, request.end)
+    truck, filled = filled_truck(request)
+    settings = drive_settings(request, load)
+    with one_at_a_time():
+        if request.map is None:
+            text = bingham_answer(request.start, request.end, payload_for(load, filled), settings)
+        else:
+            text = answer(prepare(network, truck, *settings), request.start, request.end, request.driving)
+    # Loading times do not change the route, so they are put in front of an answer that may be remembered.
+    return Response(f'{{"loading": {json.dumps(describe_load(filled), allow_nan=False)}, {text[1:]}', media_type="application/json")
+
+
+@app.post("/api/fleet")
+def fleet(request: FleetRequest):
+    """Simulate a shift: trucks fixed to their shovels, with queues at shovels and dumps."""
+    network = BINGHAM if request.map is None else read_map(request.map)
+    truck, filled = filled_truck(request)
+    shift = Shift(request.hours, request.availability_percent, request.utilisation_percent, request.dump_spots)
+    wanted = [(h.shovel, h.dump, h.trucks) for h in request.hauls]
+    with one_at_a_time():
+        trips = [bingham_trip(payload_for(load, filled), *drive_settings(request, load)) if request.map is None
+                 else prepare(network, truck, *drive_settings(request, load)) for load in ("loaded", "empty")]
+        hauls = plan_hauls(*trips, wanted, shift)
+    result = run(truck, hauls, filled, shift)
+    return {
+        "loading": describe_load(filled), "worked_hours": round(shift.seconds / 3600, 3),
+        "tonnes": round(result.tonnes, 1), "solid_m3": round(result.solid_m3, 1), "trips": result.trips,
+        "fuel_litres": describe_fuel(result.fuel),
+        "dump_busy_percent": {dump: round(busy, 1) for dump, busy in result.dump_busy_percent.items()},
+        "notes": result.notes,
+        "hauls": [{
+            "shovel": h.haul.shovel, "dump": h.haul.dump, "trucks": trucks, "working": h.haul.trucks,
+            "metres": round(h.haul.metres, 1), "trips": h.trips, "tonnes": round(h.tonnes, 1),
+            "match_factor": round(h.match_factor, 3), "balanced_trucks": round(h.balanced_trucks, 2),
+            "round_trip_seconds": round(h.round_trip_seconds, 1), "shovel_busy_percent": round(h.shovel_busy_percent, 1),
+            "shovel_wait_seconds": round(h.shovel_wait_seconds, 1), "dump_wait_seconds": round(h.dump_wait_seconds, 1),
+            "waiting_percent": round(h.waiting_percent, 1),
+            "other_numbers": [{"working": number, "tonnes": round(other.tonnes, 1),
+                               "shovel_busy_percent": round(other.hauls[i].shovel_busy_percent, 1),
+                               "waiting_percent": round(other.hauls[i].waiting_percent, 1)}
+                              for number, other in try_trucks(truck, hauls, filled, shift, i)],
+        } for i, ((_, _, trucks), h) in enumerate(zip(wanted, result.hauls))],
+        "note": "Prototype estimate. Not for real operating or safety decisions.",
+    }
+
+
+@contextmanager
+def one_at_a_time():
+    if not planning.acquire(timeout=WAIT_SECONDS):
+        raise Failure(503, "The server is busy. Please try again in a moment.")
+    try:
+        yield
+    finally:
+        planning.release()
+
+
+def filled_truck(request):
     try:
         loading = Loading(**request.loading.model_dump(exclude_none=True))
     except LoadingError as error:
         raise PlanError(str(error)) from None
-    truck, filled = fill(TRUCK, loading)
+    return fill(TRUCK, loading)
+
+
+def payload_for(load, filled):
     # An empty truck drives the same whatever it carries on the way back.
-    payload = filled.payload_t if load == "loaded" else USUAL_PAYLOAD
-    settings = (load, request.driving, request.speed_limit_kmh, request.max_grade_percent, tuple(sorted(set(request.closed))))
-    if not planning.acquire(timeout=WAIT_SECONDS):
-        raise Failure(503, "The server is busy. Please try again in a moment.")
-    try:
-        if request.map is None:
-            text = bingham_answer(request.start, request.end, payload, settings)
-        else:
-            text = answer(prepare(network, truck, *settings), request.start, request.end, request.driving)
-    finally:
-        planning.release()
-    # Loading times do not change the route, so they are put in front of an answer that may be remembered.
-    return Response(f'{{"loading": {json.dumps(describe_load(filled), allow_nan=False)}, {text[1:]}', media_type="application/json")
+    return filled.payload_t if load == "loaded" else USUAL_PAYLOAD
+
+
+def drive_settings(request, load):
+    return (load, request.driving, request.speed_limit_kmh, request.max_grade_percent, tuple(sorted(set(request.closed))))
 
 
 def describe_load(filled):
@@ -268,11 +340,15 @@ def small_enough(network):
     return network
 
 
+def describe_fuel(fuel):
+    return {"low": round(fuel.low, 1), "middle": round(fuel.middle, 1), "high": round(fuel.high, 1)}
+
+
 def describe(trip, route, fuel):
     return {
         "metres": round(route.metres, 1),
         "seconds": round(route.seconds, 1),
-        "fuel_litres": {"low": round(fuel.low, 1), "middle": round(fuel.middle, 1), "high": round(fuel.high, 1)},
+        "fuel_litres": describe_fuel(fuel),
         "roads": [{"id": leg.road, "forward": leg.forward} for leg in route.legs],
         "point_columns": ["x", "y", "height", "metres", "seconds", "kmh"],
         "points": [[round(v, 2) for v in point] for point in trip.profile(route)],

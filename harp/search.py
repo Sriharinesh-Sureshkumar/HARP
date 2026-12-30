@@ -82,6 +82,7 @@ class Trip:
         self.points = {}  # leg -> its points in driving order
         self.starts, self.ends = {}, {}  # leg -> junction at each end
         self.entries = {}  # junction -> legs that arrive there
+        self.answers = {}  # (junction, junction) -> (fastest route, its fuel), filled by compare.py
         self._corners, self._roads = {}, {}
         self._saved = SavedAnswers(folder, truck, load, driving, network.traction) if folder else None
         for road in network.roads.values():

@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { checkMap, getMapWhenAwake, getPlan, Problem, type Load, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
 import { beginEditing, emptyMap, moveJunction, plainMap, setCorners, type Draft, type Editing } from "./edit";
+import { EMPTY, type FleetText } from "./fleet";
+import { FleetForm, FleetResults } from "./FleetPanel";
 import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
 import { readLoading, type LoadingText } from "./loading";
 import { LoadingPanel } from "./LoadingPanel";
@@ -82,6 +84,8 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [gradeText, setGradeText] = useState("");
   const [loadingText, setLoadingText] = useState<LoadingText>({});
   const [wholeTime, setWholeTime] = useState(false); // the loading time is typed, not worked out from passes
+  const [several, setSeveral] = useState(false); // several trucks for a shift, not one trip
+  const [fleetText, setFleetText] = useState<FleetText>(EMPTY);
   const [selection, setSelection] = useState<Selection>(null);
   const [in3D, setIn3D] = useState(false);
   const [realRoads, setRealRoads] = useState(false);
@@ -96,15 +100,21 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const loading = useMemo(() => readLoading(loadingText, wholeTime), [loadingText, wholeTime]);
 
   // Things to fix on this page before asking the server.
+  const wrongBox =
+    speed === undefined || grade === undefined ? "Correct the speed or slope limit above first."
+    : loading === undefined ? "Correct the rock and loading values above first."
+    : null;
   const fixFirst =
     mine.places.length < 2 ? "This map needs at least two places, such as a shovel and a crusher, to plan a trip."
     : start === end ? "Choose a different start and finish."
-    : speed === undefined || grade === undefined ? "Correct the limit above to plan the route."
-    : loading === undefined ? "Correct the rock and loading values above to plan the route."
-    : null;
+    : wrongBox;
+  const drive = {
+    driving, speed_limit_kmh: speed ?? null, max_grade_percent: grade ?? null, closed, map: own ? mine : undefined,
+    ...(loading && Object.keys(loading).length && { loading }),
+  };
 
   useEffect(() => {
-    if (editing) return; // plan once, when the editing is finished
+    if (editing || several) return; // plan once, when the editing is finished
     if (start === end || speed === undefined || grade === undefined || loading === undefined) {
       setPlan(null);
       setProblem(null);
@@ -114,8 +124,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
     const stop = new AbortController();
     setBusy(true);
     const timer = setTimeout(() => {
-      const map = own ? mine : undefined;
-      getPlan({ start, end, driving, speed_limit_kmh: speed, max_grade_percent: grade, closed, map, ...(Object.keys(loading).length && { loading }) }, stop.signal)
+      getPlan({ start, end, ...drive }, stop.signal)
         .then((result) => {
           setPlan(result);
           setProblem(null);
@@ -131,7 +140,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
       clearTimeout(timer);
       stop.abort();
     };
-  }, [mine, own, editing === null, start, end, driving, speed, grade, loading, closed, attempt]);
+  }, [mine, own, editing === null, several, start, end, driving, speed, grade, loading, closed, attempt]);
 
   // The browser asks before closing the page while there are changes to lose.
   const unsaved = mine !== saved;
@@ -204,6 +213,12 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const selectedRoad = editing
     ? (editing.picked && "road" in editing.picked ? editing.picked.road : null)
     : selection?.kind === "road" ? selection.id : null;
+  const shownPlan = editing || several ? null : plan;
+  const [shownStart, shownEnd] = several ? ["", ""] : [start, end];
+  const showTrip = (set: (id: string) => void) => (id: string) => {
+    setSeveral(false);
+    set(id);
+  };
 
   return (
     <div className="page">
@@ -222,6 +237,17 @@ function Planner({ original, opened, onOpen, onBingham }: {
         <OpenMap own={own} warnings={warnings} mayLeave={mayLeave} onOpen={onOpen} onBingham={onBingham}
           onNew={() => onOpen({ map: emptyMap(), ...NO_WARNINGS })} onEdit={startEditing} onDownload={download} />
 
+        <fieldset className="choices">
+          <legend>Simulate</legend>
+          {[false, true].map((fleet) => (
+            <label key={String(fleet)}>
+              <input type="radio" name="simulate" checked={several === fleet} onChange={() => setSeveral(fleet)} />
+              <span>{fleet ? "A shift" : "One trip"}</span>
+            </label>
+          ))}
+        </fieldset>
+
+        {several ? <FleetForm mine={mine} text={fleetText} onText={setFleetText} /> : (
         <div className="trip">
           <label>
             Start
@@ -233,6 +259,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
           </label>
           <button className="quiet-button" onClick={swap}>Swap start and finish</button>
         </div>
+        )}
 
         <fieldset className="choices">
           <legend>Driving</legend>
@@ -254,6 +281,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
 
         <LoadingPanel text={loadingText} wholeTime={wholeTime} onText={setLoadingText} onWholeTime={setWholeTime} />
 
+        {several ? <FleetResults mine={mine} text={fleetText} drive={drive} problem={wrongBox} /> : (
         <div className="results" aria-live="polite" aria-busy={busy}>
           {fixFirst && <p className="problem">{fixFirst}</p>}
           {problem ? (
@@ -266,6 +294,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
           )}
           {busy && <p className="busy">Planning the route…</p>}
         </div>
+        )}
 
         {closed.length > 0 && (
           <div className="closed">
@@ -303,7 +332,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
             </label>
           ))}
         </fieldset>
-        <MineMapView mine={mine} own={opened !== null} plan={editing ? null : plan} closed={closed} start={start} end={end}
+        <MineMapView mine={mine} own={opened !== null} plan={shownPlan} closed={closed} start={shownStart} end={shownEnd}
           editing={editing} onEditing={setEditing}
           onCorners={(road, corners) => change(setCorners(draft, road, corners))}
           onMoveJunction={(junction, x, y) => change(moveJunction(draft, junction, x, y))}
@@ -312,19 +341,19 @@ function Planner({ original, opened, onOpen, onBingham }: {
           onPlace={(id) => setSelection({ kind: "place", id })} />
         {in3D && (
           <Suspense fallback={<p className="view-message" role="status">Opening the 3D view…</p>}>
-            <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={editing ? null : plan} closed={closed}
+            <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={shownPlan} closed={closed}
               real={realRoads} onReal={setRealRoads}
               look={ground ?? (realRoads ? "photo" : "none")} onLook={setGround}
-              start={start} end={end} selectedRoad={selectedRoad}
+              start={shownStart} end={shownEnd} selectedRoad={selectedRoad}
               onRoad={(id) => setSelection({ kind: "road", id })}
               onPlace={(id) => setSelection({ kind: "place", id })} />
           </Suspense>
         )}
         {in3D && editing && <p className="view-hint">To draw or change roads, switch back to the map.</p>}
-        <Legend mine={mine} plan={editing ? null : plan} heights={!(in3D && realRoads)} />
+        <Legend mine={mine} plan={shownPlan} heights={!(in3D && realRoads)} />
         {selection && !editing && (
           <Details selection={selection} mine={mine} closed={closed} onToggleRoad={toggleRoad}
-            onStart={setStart} onEnd={setEnd} onDismiss={() => setSelection(null)} />
+            onStart={showTrip(setStart)} onEnd={showTrip(setEnd)} onDismiss={() => setSelection(null)} />
         )}
       </div>
     </div>

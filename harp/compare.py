@@ -61,10 +61,19 @@ def prepare(network, truck, load, driving="safe", speed_limit_kmh=None, max_grad
 
 def compare(trip, start, end):
     """start and end are place ids."""
-    a, b = find_place(trip.network, start).junction, find_place(trip.network, end).junction
-    try:
-        shortest, fastest = trip.shortest(a, b), trip.fastest(a, b)
-    except NoRoute as error:
-        raise PlanError(f"No route from '{start}' to '{end}' ({trip.load}): {error}.") from None
-    trip.save()
-    return Comparison(shortest, fastest, trip.fuel(shortest), trip.fuel(fastest))
+    fastest, fastest_fuel = quickest(trip, start, end)
+    shortest = trip.shortest(find_place(trip.network, start).junction, find_place(trip.network, end).junction)
+    return Comparison(shortest, fastest, trip.fuel(shortest), fastest_fuel)
+
+
+def quickest(trip, start, end):
+    """(the fastest route, its fuel) between two places. The trip remembers the answer."""
+    ends = find_place(trip.network, start).junction, find_place(trip.network, end).junction
+    if ends not in trip.answers:
+        try:
+            route = trip.fastest(*ends)
+        except NoRoute as error:
+            raise PlanError(f"No route from '{start}' to '{end}' ({trip.load}): {error}.") from None
+        trip.save()
+        trip.answers[ends] = route, trip.fuel(route)
+    return trip.answers[ends]

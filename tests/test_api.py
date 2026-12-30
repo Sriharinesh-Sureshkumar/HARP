@@ -89,6 +89,38 @@ def test_impossible_loading_is_explained(loading, message):
     assert message in problems(client.post("/api/plan", json={**SMALL_TRIP, "loading": loading}))
 
 
+FLEET = {"hauls": [{"shovel": "shovel_east", "dump": "crusher", "trucks": 12}]}
+
+
+def test_fleet_matches_the_harp_command(capsys):
+    data = client.post("/api/fleet", json=FLEET).json()
+    harp_command(["fleet", "--haul", "shovel_east", "crusher", "12"])
+    printed = capsys.readouterr().out
+    haul = data["hauls"][0]
+    assert f"{data['tonnes']:,.0f} t in {data['trips']} trips" in printed
+    assert f"{haul['match_factor']:.2f}. {haul['balanced_trucks']:.1f} trucks would give 1" in printed
+    assert f"{data['fuel_litres']['middle']:,.0f} L" in printed
+    assert next(row for row in haul["other_numbers"] if row["working"] == 12)["tonnes"] == data["tonnes"]
+
+
+def test_fleet_on_your_own_map_with_a_shorter_shift():
+    request = {"hauls": [{"shovel": "shovel", "dump": "crusher", "trucks": 4}], "map": SMALL}
+    full = client.post("/api/fleet", json=request).json()
+    less = client.post("/api/fleet", json={**request, "availability_percent": 75, "utilisation_percent": 50,
+                                           "dump_spots": {"crusher": 2}}).json()
+    assert less["worked_hours"] == 4 and less["hauls"][0]["working"] == 3
+    assert 0 < less["tonnes"] < full["tonnes"]
+
+
+@pytest.mark.parametrize("changes, message", [
+    ({"hauls": []}, "hauls"), ({"hours": 99}, "at most 24"), ({"dump_spots": {"shovel_east": 2}}, "No trucks dump at"),
+    ({"hauls": [{"shovel": "crusher", "dump": "shovel_east", "trucks": 1}]}, "not a shovel"),
+    ({"loading": {"load_seconds": 1, "to_load_seconds": 0}, "hours": 24}, "too short"),
+])
+def test_impossible_fleets_are_explained(changes, message):
+    assert message in problems(client.post("/api/fleet", json={**FLEET, **changes}))
+
+
 def test_plan_and_check_on_your_own_map():
     plan = client.post("/api/plan", json=SMALL_TRIP).json()
     assert plan["map"] == "Small mine" and plan["same_route"] is True

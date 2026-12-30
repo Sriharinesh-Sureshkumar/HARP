@@ -1281,3 +1281,64 @@ comparison with the thesis still uses the rated payload.
 
 **Commands and results:** `python -m pytest -q`: 279 passed, 1 expected failure (road 2). `npm test`: 113 passed. `npm run build`:
 succeeded, with the same size note as Task 18.
+
+## 2026-12-30: Task 22, trucks with queues
+
+**Options and choices** (made by the owner)
+- **What runs together:** one shovel and one dump, or several shovels sharing dumps. Chosen: several,
+  because a shared dump can become the slowest part.
+- **Lost working time:** multiply the final tonnes, take away trucks and time, or random breakdowns.
+  Chosen: availability takes trucks (rounded down) and utilisation shortens the shift. Multiplying the
+  tonnes would leave broken trucks in the queues. Random breakdowns need repair data we do not have.
+- **Start of the shift:** all trucks queue empty at their shovel, or spread along the road. Chosen:
+  queued, which does not overstate a real shift.
+- **Engine:** our own, or the SimPy library. Chosen: our own, with no new package.
+
+**How it works:** a discrete-event simulation. A heap holds the next arrival of each truck. The truck
+waits for a free spot, is served, drives to the other end, and arrives there. Each truck uses the fastest
+route each way. Tonnes count only when dumped before the end. Engines idle whenever trucks are not driving.
+
+**Match factor** = trucks x time at the shovel / round trip without waiting. Time at the shovel includes
+getting in place, because the next truck moves in only when the last one has left.
+
+**Assumed, and changeable:** an 8 hour shift, 1 truck at a time at each dump, and 100% availability and
+utilisation. No typical percentages with a good source were found, so HARP says that 100% is a best case.
+The website starts with 10 trucks at each shovel, only as an example.
+
+**Example:** one shovel (east) to the crusher, 8 hours, no breakdowns or breaks, 87.1 t a load.
+
+| Trucks | Moved | Shovel busy | Trucks' time waiting |
+|---|---|---|---|
+| 8 | 9,755 t | 65% | 2% |
+| 12 | 14,459 t | 95% | 3% |
+| 14 | 15,155 t | 100% | 13% |
+| 16 | 15,155 t | 100% | 24% |
+
+A match factor of 1 needs 12.6 trucks. After 14, more trucks only wait.
+
+**Checks**
+- By hand: one truck, two trucks that queue, a match factor of exactly 1, a full shovel, a slow shared
+  dump, and fuel. For the table: (28,800 - 1,279) / 157.45 s = 174 loads, x 87.1 t = 15,155 t.
+- Against a second, slower simulator that ticks every second: every departure matched on 60 random cases.
+- Both simulators share the same simplifications. Nothing here has been compared with a real shift.
+- In the browser: changing trucks, dumps, spots and the shift, wrong values, the 3D view and a phone-sized screen.
+
+**Problems and fixes**
+- A repeated request with three shovels took 1.9 s. Almost all of it was planning routes again, half of
+  it shortest routes that a fleet does not use. Now only fastest routes are planned, and they are
+  remembered: 0.06 s on the same laptop. A first request, or a new payload, still takes 2 to 4 s.
+
+**Known limits**
+- Trucks do not hold each other up on the road, so shared roads look better than they are.
+- Every load takes the same time, so queues are shorter than with real, uneven times.
+- Breakdowns happen only between shifts, and never to a shovel.
+- Trucks stay with their shovel. Sending each one to the best shovel is planned.
+- The map does not show the fleet's routes yet. That comes with the moving trucks.
+
+**Files:** added `harp/fleet.py`, `tests/test_fleet.py`, `web/src/fleet.ts` and its test,
+`web/src/FleetPanel.tsx`. Changed `harp/compare.py`, `harp/search.py`, `harp/fuel.py`, `harp/cli.py`,
+`api/main.py`, `tests/test_api.py`, `tests/test_cli.py`, `README.md`, and in `web/src`: `App.tsx`,
+`api.ts`, `styles.css`.
+
+**Commands and results:** `python -m pytest -q`: 367 passed, 1 expected failure (road 2). `npm test`:
+121 passed. `npm run build`: succeeded.

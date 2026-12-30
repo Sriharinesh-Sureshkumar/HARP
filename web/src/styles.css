@@ -74,6 +74,14 @@ summary { cursor: pointer; min-height: 1.75rem; }
 .load-facts dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.15rem 0; border-bottom: 1px solid var(--line); }
 .load-facts dt { color: var(--soft-ink); }
 .load-facts dd { margin: 0; text-align: right; }
+.load-facts table { width: 100%; margin-top: 0.4rem; border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.load-facts th, .load-facts td { padding: 0.2rem 0 0.2rem 0.5rem; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+.load-facts th:first-child { padding-left: 0.3rem; text-align: left; white-space: nowrap; }
+.load-facts thead th { vertical-align: bottom; color: var(--soft-ink); }
+.load-facts .now > * { background: #fdeebc; }
+.haul { grid-template-columns: 1fr 5.5rem; }
+.shift .pair { margin-top: 0.6rem; align-items: end; }
+.shift .note { margin-top: 0.6rem; }
 .results[aria-busy="true"] > :not(.busy) { opacity: 0.45; }
 .busy { order: -1; }
 .route { padding-left: 0.9rem; border-left: 7px solid var(--yellow); }

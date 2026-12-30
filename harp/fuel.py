@@ -24,6 +24,9 @@ class Fuel:
     def __add__(self, other):
         return Fuel(self.low + other.low, self.middle + other.middle, self.high + other.high)
 
+    def __mul__(self, times):
+        return Fuel(self.low * times, self.middle * times, self.high * times)
+
 
 def fuel_used(truck, seconds, full_power_seconds):
     """full_power_seconds: 60 s at half power counts as 30."""

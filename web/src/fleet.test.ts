@@ -1,0 +1,32 @@
+import { expect, it } from "vitest";
+
+import type { MineMap, Place } from "./api";
+import { EMPTY, readFleet } from "./fleet";
+
+const place = (id: string, kind: Place["kind"]): Place => ({ id, kind, junction: "j" });
+const mine: MineMap = {
+  name: "m", junctions: {}, roads: [],
+  places: [place("crusher", "crusher"), place("a", "shovel"), place("b", "shovel"), place("tip", "dump")],
+};
+
+it("starts every shovel with example trucks and the first dump", () =>
+  expect(readFleet(EMPTY, mine)).toEqual({
+    hauls: [{ shovel: "a", dump: "crusher", trucks: 10 }, { shovel: "b", dump: "crusher", trucks: 10 }], dump_spots: {} }));
+
+it("leaves out a shovel without trucks, and dump spots nobody uses", () =>
+  expect(readFleet({
+    ...EMPTY, hours: "10", hauls: { a: { dump: "tip", trucks: "4" }, b: { dump: "crusher", trucks: "0" } }, spots: { tip: "2", crusher: "x" },
+  }, mine)).toEqual({ hauls: [{ shovel: "a", dump: "tip", trucks: 4 }], dump_spots: { tip: 2 }, hours: 10 }));
+
+it("falls back to another dump when the chosen one was deleted", () =>
+  expect(readFleet({ ...EMPTY, hauls: { a: { dump: "gone", trucks: "4" } } }, mine)).toMatchObject({ hauls: [{ dump: "crusher" }, {}] }));
+
+it.each([
+  [{ hauls: { a: { dump: "tip", trucks: "2.5" } } }, "Trucks at A must be"],
+  [{ hauls: { a: { dump: "tip", trucks: "0" }, b: { dump: "tip", trucks: "0" } } }, "at least one shovel"],
+  [{ spots: { crusher: "two" } }, "Dump spots at Crusher"],
+  [{ availability: "most" }, "Availability must be a number"],
+])("explains %j", (change, message) => expect(readFleet({ ...EMPTY, ...change }, mine)).toContain(message));
+
+it("needs a shovel and somewhere to dump", () =>
+  expect(readFleet(EMPTY, { ...mine, places: [place("a", "shovel")] })).toContain("needs a shovel, and a crusher or a dump"));

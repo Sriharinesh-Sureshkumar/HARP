@@ -116,6 +116,44 @@ export interface TripSettings {
   map?: MineMap; // left out for Bingham Canyon, which the server already has
 }
 
+export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
+  hauls: { shovel: string; dump: string; trucks: number }[];
+  dump_spots: Record<string, number>;
+  hours?: number;
+  availability_percent?: number;
+  utilisation_percent?: number;
+}
+
+/** The trucks of one shovel, after a shift worked out by harp/fleet.py. */
+export interface HaulResult {
+  shovel: string;
+  dump: string;
+  trucks: number;
+  working: number; // not broken down
+  metres: number;
+  trips: number;
+  tonnes: number;
+  match_factor: number;
+  balanced_trucks: number;
+  round_trip_seconds: number;
+  shovel_busy_percent: number;
+  shovel_wait_seconds: number;
+  dump_wait_seconds: number;
+  other_numbers: { working: number; tonnes: number; shovel_busy_percent: number; waiting_percent: number }[];
+}
+
+export interface FleetResult {
+  loading: Load;
+  worked_hours: number;
+  tonnes: number;
+  solid_m3: number;
+  trips: number;
+  fuel_litres: RouteResult["fuel_litres"];
+  dump_busy_percent: Record<string, number>;
+  notes: string[];
+  hauls: HaulResult[];
+}
+
 /** The API answered, but could not do what was asked. */
 export class Problem extends Error {
   problems: string[];
@@ -144,11 +182,14 @@ const send = <T>(path: string, body: unknown, signal?: AbortSignal) =>
   ask<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: typeof body === "string" ? body : JSON.stringify(body),
     signal,
   });
 
 export const getPlan = (settings: TripSettings, signal: AbortSignal) => send<Plan>("/api/plan", settings, signal);
+
+/** settings: a FleetSettings, already written as JSON. */
+export const getFleet = (settings: string, signal: AbortSignal) => send<FleetResult>("/api/fleet", settings, signal);
 
 export const checkMap = (map: MineMap, signal: AbortSignal) => send<Warnings>("/api/check", { map }, signal);
 

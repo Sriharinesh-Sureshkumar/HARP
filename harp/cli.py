@@ -3,6 +3,7 @@
 harp places                          list the places on the map
 harp route shovel_east crusher       compare the shortest and fastest routes
 harp load --fill 67.5                work out passes, payload and loading time
+harp fleet --haul shovel_east crusher 12     simulate a shift with 12 trucks
 harp check my_mine.json              look for mistakes in a map
 """
 
@@ -12,6 +13,7 @@ import sys
 
 from harp import checker
 from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
+from harp.fleet import Shift, plan_hauls, run, try_trucks
 from harp.fuel import fuel_used
 from harp.loader import load_bingham, load_map
 from harp.loading import FILL, Loading, LoadingError, count
@@ -57,21 +59,36 @@ def build_parser():
         group.add_argument(option, dest=name, type=int if name == "passes" else float, metavar=unit,
                            help=text.replace("%", "%%"))
 
+    any_drive = argparse.ArgumentParser(add_help=False)
+    any_drive.add_argument("--driving", choices=DRIVING, default="safe")
+    any_drive.add_argument("--speed-limit", type=positive, metavar="KMH", help="site limit, for roads without their own")
+    any_drive.add_argument("--max-grade", type=positive, metavar="PERCENT", help="steepest road the truck may use")
+    any_drive.add_argument("--close", nargs="+", default=[], metavar="ROAD", help="plan as if these roads were closed")
+    any_drive.add_argument("--save", metavar="FOLDER", help="keep road answers here, so the next run is faster")
+
     commands.add_parser("load", parents=[any_load], help="work out passes, payload and loading time")
 
     commands.add_parser("places", parents=[any_map], help="list the places on the map")
 
-    route = commands.add_parser("route", parents=[any_map, any_load], help="compare the shortest and fastest routes")
+    route = commands.add_parser("route", parents=[any_map, any_drive, any_load],
+                                help="compare the shortest and fastest routes")
     route.add_argument("start", help="place to start from")
     route.add_argument("end", help="place to go to")
     route.add_argument("--load", choices=("loaded", "empty"), help="normally loaded from a shovel, otherwise empty")
     route.add_argument("--round-trip", action="store_true", help="also plan the way back, with the other load")
-    route.add_argument("--driving", choices=DRIVING, default="safe")
-    route.add_argument("--speed-limit", type=positive, metavar="KMH", help="site limit, for roads without their own")
-    route.add_argument("--max-grade", type=positive, metavar="PERCENT", help="steepest road the truck may use")
-    route.add_argument("--close", nargs="+", default=[], metavar="ROAD", help="plan as if these roads were closed")
     route.add_argument("--roads", action="store_true", help="list the roads used, in order")
-    route.add_argument("--save", metavar="FOLDER", help="keep road answers here, so the next run is faster")
+
+    fleet = commands.add_parser("fleet", parents=[any_map, any_drive, any_load],
+                                help="simulate a shift with several trucks and queues")
+    fleet.add_argument("--haul", nargs=3, action="append", required=True, metavar=("SHOVEL", "DUMP", "TRUCKS"),
+                       help="the trucks of one shovel. Repeat it for more shovels")
+    fleet.add_argument("--hours", type=positive, default=Shift.hours, help="length of the shift. Normally 8")
+    fleet.add_argument("--availability", type=positive, default=100.0, metavar="PERCENT",
+                       help="trucks that are not broken down. Normally 100, the best case")
+    fleet.add_argument("--utilisation", type=positive, default=100.0, metavar="PERCENT",
+                       help="share of the shift that is worked. Normally 100, the best case")
+    fleet.add_argument("--dump-spots", nargs=2, action="append", default=[], metavar=("DUMP", "NUMBER"),
+                       help="trucks that can dump there at once. Normally 1")
 
     check = commands.add_parser("check", help="look for mistakes in a map")
     check.add_argument("files", nargs="+", metavar="FILE", help="map.json, or roads.csv places.csv")
@@ -153,6 +170,52 @@ def show_routes(options):
     print(f"\nFuel is a middle value, with a low to high range.\n{WARNING}")
 
 
+def whole(text, what):
+    try:
+        return int(text)
+    except ValueError:
+        raise PlanError(f"{what} must be a whole number, not '{text}'.") from None
+
+
+def show_fleet(options):
+    network = open_map(options.map)
+    truck, filled = filled_truck(options)
+    shift = Shift(options.hours, options.availability, options.utilisation,
+                  {dump: whole(number, "The dump spots") for dump, number in options.dump_spots})
+    loaded, empty = (prepare(network, truck, load, options.driving, options.speed_limit, options.max_grade,
+                             options.close, options.save) for load in ("loaded", "empty"))
+    wanted = [(shovel, dump, whole(trucks, "The trucks")) for shovel, dump, trucks in options.haul]
+    hauls = plan_hauls(loaded, empty, wanted, shift)
+    result = run(truck, hauls, filled, shift)
+
+    print(f"{network.name}\n{truck.name}, {options.driving} driving")
+    print(f"Load: {filled.payload_t:.1f} t in {count(filled.passes)}")
+    show_warnings(filled)
+    print(f"Shift: {shift.hours:g} h, with {shift.seconds / 3600:g} h worked")
+    for i, ((_, _, trucks), h) in enumerate(zip(wanted, result.hauls)):
+        print(f"\n{h.haul.shovel} to {h.haul.dump}, {h.haul.trucks} of {trucks} trucks working")
+        print(f"  {'Moved':<21}{h.tonnes:,.0f} t in {h.trips} trips, {h.solid_m3:,.0f} m3 solid")
+        print(f"  {'Round trip':<21}{h.round_trip_seconds / 60:.1f} min without waiting, {h.haul.metres / 1000:.2f} km")
+        print(f"  {'Match factor':<21}{h.match_factor:.2f}. {h.balanced_trucks:.1f} trucks would give 1")
+        print(f"  {'Shovel busy':<21}{h.shovel_busy_percent:.0f}%")
+        print(f"  {'Average wait':<21}{h.shovel_wait_seconds / 60:.1f} min at the shovel, {h.dump_wait_seconds / 60:.1f} min at the dump")
+        print(f"  {'Fuel':<21}{h.fuel.middle:,.0f} L ({h.fuel.low:,.0f} to {h.fuel.high:,.0f})")
+        print("  Trucks   Tonnes, whole fleet   Shovel busy   Time waiting")
+        for trucks, other in try_trucks(truck, hauls, filled, shift, i):
+            o = other.hauls[i]
+            print(f"  {trucks:>6}   {other.tonnes:>19,.0f}   {o.shovel_busy_percent:>10.0f}%   {o.waiting_percent:>11.0f}%"
+                  + ("   now" if trucks == h.haul.trucks else ""))
+    print(f"\nWhole fleet: {result.tonnes:,.0f} t in {result.trips} trips, {result.solid_m3:,.0f} m3 solid, "
+          f"{result.fuel.middle:,.0f} L ({result.fuel.low:,.0f} to {result.fuel.high:,.0f})")
+    for dump, busy in result.dump_busy_percent.items():
+        print(f"  {dump} is busy {busy:.0f}% of the time")
+    for note in result.notes:
+        print(f"  Note: {note}")
+    if shift.availability_percent == shift.utilisation_percent == 100:
+        print("  Note: a best case. No breakdowns and no breaks, unless you set --availability and --utilisation.")
+    print(f"\nTrucks do not hold each other up on the road here. In a real mine they do.\n{WARNING}")
+
+
 def line(name, metres, seconds, fuel):
     return (f"  {name:<9} {metres / 1000:6.2f} km  {seconds / 60:6.1f} min  "
             f"{fuel.middle:5.0f} L ({fuel.low:.0f} to {fuel.high:.0f})")
@@ -182,7 +245,7 @@ def main(arguments=None):
             if len(options.files) > 2:
                 raise PlanError("Give one map.json, or roads.csv and places.csv.")
             return checker.main(options.files)
-        {"places": show_places, "load": show_load, "route": show_routes}[options.command](options)
+        {"places": show_places, "load": show_load, "route": show_routes, "fleet": show_fleet}[options.command](options)
         return 0
     except (PlanError, MapError) as error:
         print(error, file=sys.stderr)

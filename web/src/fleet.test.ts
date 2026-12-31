@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { MineMap, Place } from "./api";
 import { EMPTY, normalCrusher, readFleet, SPOT, usualPrice } from "./fleet";
 import { deedWords } from "./ControlRoom";
-import { cheapestWords } from "./CostPanel";
+import { cheapestWords, fuelWords } from "./CostPanel";
 import { compareWords } from "./FleetPanel";
 
 const place = (id: string, kind: Place["kind"]): Place => ({ id, kind, junction: "j" });
@@ -126,7 +126,14 @@ describe("prices", () => {
     expect(readFleet(EMPTY, mine)).not.toHaveProperty("prices");
     expect(readFleet({ ...EMPTY, costs: { driver_per_h: "60", tyre_price: " " } }, mine)).toMatchObject({ prices: { driver_per_h: 60 } });
     expect(readFleet({ ...EMPTY, costs: { driver_per_h: "lots" } }, mine)).toBe("Driver must be a number.");
-    expect([usualPrice("driver_per_h"), usualPrice("repairs_per_h")]).toEqual(["74.58", "21 to 48"]);
+    expect([usualPrice("driver_per_h"), usualPrice("repairs_per_h")]).toEqual(["74.58", "42 to 55"]);
+  });
+  it("sends measured fuel, and warns only about its own estimate", () => {
+    expect(readFleet({ ...EMPTY, fuel: "60" }, mine)).toMatchObject({ fuel_l_per_h: 60 });
+    expect(readFleet({ ...EMPTY, fuel: "much" }, mine)).toBe("Fuel for each truck must be a number.");
+    const rate = { l_per_h: 101.4, seen_l_per_h: [45, 73] as [number, number], measured: false };
+    expect(fuelWords(rate)).toMatch(/101 L an hour for each truck. Caterpillar saw 45 to 73/);
+    expect([fuelWords({ ...rate, measured: true }), fuelWords({ ...rate, l_per_h: 70 })]).toEqual([null, null]);
   });
   it("says how sure the cheapest fleet is", () => {
     const option = (trucks: number[], middle: number) => ({ trucks, tonnes: 1, ratio: null, total: { low: 0, middle: 0, high: 0 }, cost_per_tonne: { low: 0, middle, high: 0 } });

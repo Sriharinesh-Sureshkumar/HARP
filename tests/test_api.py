@@ -48,7 +48,10 @@ def test_plan_matches_the_harp_command(capsys):
     printed = capsys.readouterr().out
     for name in ("shortest", "fastest"):
         route = plan[name]
-        assert f"{route['metres'] / 1000:6.2f} km  {route['seconds'] / 60:6.1f} min  {route['fuel_litres']['middle']:5.0f} L" in printed
+        start = f"{route['metres'] / 1000:6.2f} km  {route['seconds'] / 60:6.1f} min  "
+        assert start in printed
+        # The answer has one decimal and the command none, so they may differ by up to 0.55 L.
+        assert float(printed.split(start)[1].split(" L")[0]) == pytest.approx(route["fuel_litres"]["middle"], abs=0.551)
     assert plan["load"] == "loaded" and plan["driving"] == "safe" and plan["same_route"] is False
 
 
@@ -431,3 +434,18 @@ def test_cheapest_fleet():
     assert data["best"] in data["rows"] and data["close"][0] <= sum(data["best"]["trucks"]) <= data["close"][1]
     data = client.post("/api/fleet/cheapest", json={"hauls": hauls, "shifts": 2, "hours": 2, "target_t": 1e6}).json()
     assert data["best"] is None and data["most_t"] < 1e6
+
+
+def test_measured_fuel_takes_the_place_of_the_estimate():
+    request = {"hauls": [{"shovel": "shovel_east", "dump": "crusher", "trucks": 3}], "shifts": 2, "hours": 3, "utilisation_percent": 50}
+    usual, own = (client.post("/api/fleet", json={**request, **more}).json() for more in ({}, {"fuel_l_per_h": 60}))
+    # 3 trucks x 1.5 h x 60 L = 270 L, at 0.745 dollars
+    assert own["fuel_litres"] == {"low": 270, "middle": 270, "high": 270}
+    assert own["cost"]["parts"]["fuel"]["middle"] == pytest.approx(270 * 0.745, abs=0.01)
+    assert own["fuel_rate"] == {"l_per_h": 60, "seen_l_per_h": [45, 73], "measured": True}
+    assert own["tonnes"] == usual["tonnes"] and not usual["fuel_rate"]["measured"] and usual["fuel_rate"]["l_per_h"] > 60
+    for wrong in (0, -5, 1001):
+        assert client.post("/api/fleet", json={**request, "fuel_l_per_h": wrong}).status_code == 422
+    drives = {"dispatch": {"rule": "soonest"}, "hauls": [*request["hauls"], {"shovel": "shovel_south_low", "dump": "crusher", "trucks": 3}]}
+    data = client.post("/api/fleet", json={**request, **drives, "fuel_l_per_h": 60}).json()
+    assert data["fuel_litres"]["middle"] == pytest.approx(540, abs=1)

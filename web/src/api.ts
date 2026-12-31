@@ -124,6 +124,7 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   blast?: { x: number; y: number; minute: number; clear_m?: number; close_before_min?: number; reopen_after_min?: number };
   rockfalls?: { picked: { road: string; minute: number }[]; number: number; clear_min: number };
   dispatch?: { rule: DispatchRule; ratio?: number; margin_loads?: number };
+  fuel_l_per_h?: number; // measured, for each hour a truck works
   prices?: Record<string, number>; // the names are in harp/cost.py
   hours?: number;
   availability_percent?: number;
@@ -142,6 +143,13 @@ export interface Money {
   low: number;
   middle: number;
   high: number;
+}
+
+/** Litres for each hour a truck works, beside what Caterpillar saw in use. */
+export interface FuelRate {
+  l_per_h: number;
+  seen_l_per_h: [number, number];
+  measured: boolean;
 }
 
 /** Haulage only, on average over the random shifts. */
@@ -219,6 +227,7 @@ export interface FleetResult {
   solid_m3: number;
   trips: number;
   fuel_litres: RouteResult["fuel_litres"];
+  fuel_rate?: FuelRate;
   cost?: CostResult;
   dump_busy_percent: Record<string, number>;
   crushers: Record<string, CrusherResult>;

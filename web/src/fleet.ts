@@ -20,6 +20,7 @@ export interface FleetText {
   rocks: RocksText;
   dispatch: DispatchText;
   costs: CostText;
+  fuel: string; // measured litres an hour
   luck: LuckText;
   traffic: boolean; // false: trucks pass each other freely
 }
@@ -90,7 +91,7 @@ export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "",
   blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" },
   rocks: { random: false, number: "", clear: "", picked: [] },
   dispatch: { on: false, rule: "soonest", ratio: "", margin: "" },
-  costs: {},
+  costs: {}, fuel: "",
   luck: { on: true, shifts: "", seed: 1, show: "typical" }, traffic: true };
 
 /** Where the blast is: a spot, a place, or else the first shovel. */
@@ -120,7 +121,7 @@ export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
   return { dump: typed && dumps(mine).includes(typed.dump) ? typed.dump : normalDump(mine, shovel), trucks: typed?.trucks ?? TRUCKS };
 }
 
-type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "dispatch" | "prices" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
+type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "dispatch" | "prices" | "fuel_l_per_h" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
 
 /** What to send, or a sentence that says what to correct. A shovel with 0 trucks is left out. */
 export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
@@ -161,6 +162,7 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
     ["hours", text.hours, "Shift length"],
     ["availability_percent", text.availability, "Availability"],
     ["utilisation_percent", text.utilisation, "Utilisation"],
+    ["fuel_l_per_h", text.fuel, "Fuel for each truck"],
   ] as const) {
     if (!typed.trim()) continue;
     if (!Number.isFinite(Number(typed))) return `${what} must be a number.`;

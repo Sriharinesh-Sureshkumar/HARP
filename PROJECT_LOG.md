@@ -1959,3 +1959,74 @@ Changed `harp/fair.py`, `harp/cli.py`, `api/main.py`, `README.md`, `tests/test_a
 `npm run build`: succeeded.
 
 **Next:** check the fuel use, then the AI dispatch experiment.
+
+## 2026-12-31: Task 33, checking the fuel, and a correction to Task 32
+
+**Task:** find out why HARP's fuel is above Caterpillar's figures, then act on the owner's choice.
+
+**Correction to Task 32.** The rows of Caterpillar's fuel table were read wrongly, because the text copy mixes them up.
+Read in the right order, in US gallons an hour (low, medium, high):
+
+| Truck | Correct | Written in Task 32 |
+|---|---|---|
+| 777-07 | only a medium: 13.13 | 12 to 19.27 |
+| 777G | 12, 15.63, 19.27 (45 to 73 L) | 17.65 to 28.95 (67 to 110 L) |
+| 785-08 | 17.65, 23.3, 28.95 | |
+
+- The idle figure from Task 12 used the right row and stays.
+- Repairs were worked out from the wrong rows. They are **42 to 55 dollars an hour, middle 49**, not 21 to 48. The test
+  repeated the same wrong inputs, so it could not catch this.
+- So the costs in Task 32 are out of date. The new ones are below.
+
+**Why is the fuel high?** Each cause was tested by itself on the three hauls, without queues:
+
+| Cause | Result |
+|---|---|
+| Waiting time | Not the cause. HARP's trucks idle about 26% of the time, Caterpillar's medium is 30% |
+| Steep roads | A part. At 30% idling HARP gives about 103 L an hour here, but also 90 on a flat 2 km haul |
+| Fuel for each unit of engine work | The general diesel range was about 7% above Caterpillar's figures for this family of engine |
+| Driving pace | A 30 km/h limit cuts litres an hour by 12%, but litres a tonne by only 3% |
+| Uneven height data | Smoothing the heights over 50 to 100 m either way cuts litres a tonne by 4 to 7%. Real dips cannot be told from noise |
+
+**The steep roads are not the main reason, and much of the gap is not explained.** The table does not give the roads,
+loads or speeds behind its averages. Three studies with measured fuel could not be opened.
+
+**Options:** A: leave it. B: Caterpillar's engine data. C: scale to Caterpillar's average. D: slower drivers. E: a box for
+a mine's own litres. **Owner's choice: B and E, the repairs fix, and a red note.** C would hide the gap. D has no source.
+
+**What was done**
+- Engine: 0.217 to 0.230 kg/kWh (was 0.213 to 0.268), with Caterpillar's fuel density of 0.8389 kg/L (was 0.8318). From a C32 marine
+  generator: 199.9 to 211.4 g/kWh at 40 to 100% load, times 765 / 704, because HARP uses net power and the engine burns
+  fuel for its gross power. It is not a test of the truck's C32B engine.
+- The low to high range is now narrower, but the real doubt is not. The red note says so.
+- `--fuel LITRES` in the command, and a box on the website: measured litres for each hour a truck works, waiting included.
+  It is used for the whole shift on any road. Routes keep HARP's estimate.
+- A red note, when HARP's own estimate is above Caterpillar's high figure for the 777G.
+
+**Measured (Bingham Canyon, 8 hours, 10 trucks at each of 3 shovels)**
+
+| | Before | Now |
+|---|---|---|
+| Fuel for each truck | 109 L an hour | 101 L an hour |
+| For each tonne moved | $3.33 (3.08 to 3.60) | $3.42 (3.30 to 3.54) |
+| For each tonne of ore | $4.74 | $4.87 |
+| Cheapest fleet | 20 trucks, $3.20 | 20 trucks, $3.28. 19 to 27 are within 1% |
+| Cheapest that moves 20,000 t | 25 trucks | 25 trucks |
+| Without Shovel south low, 12 and 7 trucks | $2.96 | $3.05 |
+
+With 60 L an hour typed in, the shift costs $3.10 a tonne. The table in Task 32 on the shovel's cost was not run again.
+
+**Known limits:** a typed figure does not change with slope or waiting, so with it, fleets that wait more look dearer
+in fuel than they are. The repairs price still depends on Caterpillar's average fuel, not HARP's.
+
+**Files:** changed `harp/data/cat_777.json`, `harp/data/cost.json`, `harp/fuel.py`, `harp/truck.py`, `harp/fleet.py`,
+`harp/cli.py`, `api/main.py`, `README.md`, `tests/test_fuel.py`, `tests/test_api.py`, `tests/test_cli.py`, and in `web/src`: `App.tsx`,
+`CostPanel.tsx`, `FleetPanel.tsx`, `api.ts`, `fleet.ts`, `fleet.test.ts`.
+
+**Commands and results:** `python -m pytest -q`: 835 passed, 1 expected failure (road 2). `npm test`: 188 passed.
+`npm run build`: succeeded.
+
+**Sources:** https://wheelercat.com/wp-content/uploads/2023/01/Cat-Performance-Handbook-from-VST-fuel-consumption-2022-12-09T21-20-09.pdf
+and https://s7d2.scene7.com/is/content/Caterpillar/CM20210223-ddcab-de6e4
+
+**Next:** options for the AI dispatch experiment.

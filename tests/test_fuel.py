@@ -1,7 +1,9 @@
 """Fuel estimates compared with hand calculations."""
 
+import json
 import math
 from dataclasses import replace
+from importlib.resources import files
 
 import pytest
 
@@ -22,9 +24,16 @@ def road(length, grade, rolling=2.5, limit=50):
 
 def test_idle_and_full_power_for_an_hour():
     assert fuel_used(CAT, 3600, 0).middle == pytest.approx(11)
-    # 704 kW x 0.213, 0.2405 and 0.268 kg/kWh / 0.8318 kg/L = 180.3, 203.5 and 226.8 L.
+    # 704 kW x 0.217, 0.2235 and 0.230 kg/kWh / 0.8389 kg/L = 182.1, 187.6 and 193.0 L.
     fuel = fuel_used(CAT, 3600, 3600)
-    assert (fuel.low, fuel.middle, fuel.high) == pytest.approx((180.3, 203.5, 226.8), abs=0.1)
+    assert (fuel.low, fuel.middle, fuel.high) == pytest.approx((182.1, 187.6, 193.0), abs=0.1)
+
+
+def test_the_engine_figures_come_from_caterpillars_sheet():
+    data = json.loads(files("harp").joinpath("data", "cat_777.json").read_text(encoding="utf-8"))["fuel"]
+    for end, share in data["engine_g_per_kwh"].items():
+        assert share / 1000 * data["gross_power_kw"] / CAT.engine_kw == pytest.approx(data["specific_consumption_kg_per_kwh"][end], abs=0.0005)
+    assert CAT.fuel_seen_l_per_h == pytest.approx((12 * 3.785411784, 19.27 * 3.785411784), abs=0.5)
 
 
 def test_idle_rate_fits_caterpillars_three_figures():
@@ -62,7 +71,7 @@ def test_loaded_climb_agrees_with_a_separate_energy_sum():
     # Work against slope and rolling, at the 600 of 704 kW the chart gives at the wheels.
     joules = sum(max(0, CAT.slope_force("loaded", s.grade + s.rolling)) * 9806.65 * s.length
                  for leg in route.legs for s in trip.slices[leg])
-    litres = joules / 3.6e6 * 704 / 600 * 0.2405 / 0.8318
+    litres = joules / 3.6e6 * 704 / 600 * 0.2235 / 0.8389
     assert trip.fuel(route).middle == pytest.approx(litres, rel=0.05)
 
 

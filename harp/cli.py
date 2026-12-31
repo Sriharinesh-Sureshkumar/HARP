@@ -96,6 +96,8 @@ def build_parser():
                        help="trucks that are not broken down. Normally 100, the best case")
     fleet.add_argument("--utilisation", type=positive, default=100.0, metavar="PERCENT",
                        help="share of the shift that is worked. Normally 100, the best case")
+    fleet.add_argument("--fuel", type=positive, metavar="LITRES",
+                       help="litres a truck burns in an hour of work, waiting included, if you have measured it. Normally estimated")
     fleet.add_argument("--dump-spots", nargs=2, action="append", default=[], metavar=("DUMP", "NUMBER"),
                        help="trucks that can dump there at once. Normally 1")
     fleet.add_argument("--shifts", type=int, default=NORMAL_SHIFTS, metavar="NUMBER",
@@ -243,7 +245,7 @@ def show_fleet(options):
     network = open_map(options.map)
     truck, filled = filled_truck(options)
     shift = Shift(options.hours, options.availability, options.utilisation,
-                  {dump: whole(spots, "The dump spots") for dump, spots in options.dump_spots})
+                  {dump: whole(spots, "The dump spots") for dump, spots in options.dump_spots}, fuel_l_per_h=options.fuel)
     prices = asked_prices(options)
     if options.target and not options.cheapest:
         raise PlanError("--target needs --cheapest.")
@@ -307,6 +309,10 @@ def show_fleet(options):
             print(f"  Averages of {min(options.shifts, TABLE_SHIFTS)} random shifts")
     print(f"\nWhole fleet: {result.tonnes:,.0f} t in {result.trips} trips, {result.solid_m3:,.0f} m3 solid, "
           f"{result.fuel.middle:,.0f} L ({result.fuel.low:,.0f} to {result.fuel.high:,.0f})")
+    rate = average_fuel(r.fuel for r in results).middle / sum(h.trucks for h in hauls) / shift.seconds * 3600
+    if options.fuel is None and rate > truck.fuel_seen_l_per_h[1]:
+        print("  Fuel may be too high: {:.0f} L an hour for each truck. Caterpillar saw {} to {} for a Cat 777G in use.\n"
+              "    The gap is not fully explained. If you have measured it, use --fuel".format(rate, *truck.fuel_seen_l_per_h))
     show_cost(options, network, truck, filled, shift, prices, sum(trucks for *_, trucks in wanted), fixed, results, chances)
     for dump, busy in result.dump_busy_percent.items():
         print(f"  {dump}: trucks are tipping {busy:.0f}% of the time")

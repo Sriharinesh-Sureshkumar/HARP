@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { getCheapest, Problem, type Cheapest, type CostResult, type Money } from "./api";
+import { getCheapest, Problem, type Cheapest, type CostResult, type FuelRate, type Money } from "./api";
 import { PRICES, usualPrice, type CostText } from "./fleet";
 import { placeName } from "./format";
 import { Assumed, Info, Section } from "./Info";
@@ -13,25 +13,34 @@ const PARTS: Record<string, string> = {
   fuel: "Fuel", drivers: "Drivers", tyres: "Tyres", repairs: "Repairs", owning: "Owning the trucks", shovels: "Shovels",
 };
 
-export function PriceBoxes({ costs, onCosts, box }: {
+export function PriceBoxes({ costs, onCosts, fuel, onFuel, box }: {
+  fuel: string; onFuel: (litres: string) => void;
   costs: CostText; onCosts: (change: CostText) => void;
   box: (label: string, value: string, normal: string, onChange: (value: string) => void) => ReactNode;
 }) {
   const own = (name: string) => Boolean(costs[name]?.trim());
   return (
-    <Section title="Prices (US dollars)"
-      assumed={[!own("repairs_per_h") && "repairs", !own("shovel_per_h") && "the shovel's cost", !own("tyre_life_h") && "how long tyres last"]}
+    <Section title="Fuel and prices (US dollars)"
+      assumed={[!fuel.trim() && "fuel use", !own("repairs_per_h") && "repairs", !own("shovel_per_h") && "the shovel's cost", !own("tyre_life_h") && "how long tyres last"]}
       info={<>
         <p>Most prices are from a 2026 memo of the North Dakota Public Service Commission, which prices a Cat 777. They are not Bingham Canyon's own.</p>
         <p>Repairs is not a quoted price. It is what is left of the memo's $289.35 an hour for a 777 after every other part.</p>
+        <p>Fuel for each truck: type it if you have measured it, for each hour a truck works, waiting included. HARP then uses it for the whole shift, on any road. Routes keep HARP's estimate.</p>
         <p>The shovel is a stand-in: the memo's Cat 993 wheel loader. No price was found for the Cat 6020 used here.</p>
         <p>Owning is the value a truck loses in 20,000 hours, with 9.5% a year for interest and insurance.</p>
       </>}>
       <div className="pair shift">
+        {box("Fuel for each truck (L an hour)", fuel, "estimated", onFuel)}
         {PRICES.map(({ name, label }) => box(label, costs[name] ?? "", usualPrice(name), (value) => onCosts({ [name]: value })))}
       </div>
     </Section>
   );
+}
+
+/** A warning when HARP's own estimate is above what Caterpillar saw. */
+export function fuelWords({ l_per_h: rate, seen_l_per_h: [low, high], measured }: FuelRate): string | null {
+  if (measured || rate <= high) return null;
+  return `Fuel may be too high: ${Math.round(rate)} L an hour for each truck. Caterpillar saw ${low} to ${high} for a Cat 777G in use. The gap is not fully explained.`;
 }
 
 /** What a tonne costs, part by part, and which fleet makes it cheapest. */

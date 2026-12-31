@@ -168,6 +168,7 @@ class FleetRequest(DriveRequest):
     rockfalls: RockfallsRequest | None = None
     dispatch: DispatchRequest | None = None
     prices: PricesRequest = Field(default_factory=PricesRequest)
+    fuel_l_per_h: float | None = Field(None, allow_inf_nan=False, description="Measured litres for each hour a truck works. Left out: estimated.")
     shifts: int = Field(NORMAL_SHIFTS, description="Random shifts to play. 0: every load and drive takes its planned time.")
     seed: int = Field(1, ge=0, le=1_000_000_000, description="Another number gives other random shifts.")
     show: Literal["typical", "lowest", "highest"] | Annotated[int, Field(ge=0, lt=MOST_SHIFTS)] = Field(
@@ -319,7 +320,8 @@ def fleet_plan(request):
     the hauls for fixed trucks)."""
     network = BINGHAM if request.map is None else read_map(request.map)
     truck, filled = filled_truck(request)
-    shift = Shift(request.hours, request.availability_percent, request.utilisation_percent, request.dump_spots)
+    shift = Shift(request.hours, request.availability_percent, request.utilisation_percent, request.dump_spots,
+                  fuel_l_per_h=request.fuel_l_per_h)
     wanted = [(h.shovel, h.dump, h.trucks) for h in request.hauls]
     with one_at_a_time():
         trips = [bingham_trip(payload_for(load, filled), *drive_settings(request, load)) if request.map is None
@@ -430,6 +432,9 @@ def fleet(request: FleetRequest):
                    "mean": round(seen.mean, 1), "low": round(seen.low, 1), "high": round(seen.high, 1)} if request.shifts else None,
         "moved_to": {place: round(tonnes, 1) for place, tonnes in moved_to.items()},  # an average over the random shifts
         "fuel_litres": describe_fuel(result.fuel),
+        # On average over the random shifts, for each hour a truck works, beside what Caterpillar saw in use.
+        "fuel_rate": {"l_per_h": round(average_fuel(r.fuel for r in results).middle / sum(h.trucks for h in hauls) / shift.seconds * 3600, 1),
+                      "seen_l_per_h": truck.fuel_seen_l_per_h, "measured": request.fuel_l_per_h is not None},
         # Haulage only, on average over the random shifts.
         "cost": describe_cost(shift_cost(
             prices, shift, sum(h.trucks for h in request.hauls), sum(h.trucks for h in hauls), len(hauls), average_fuel(r.fuel for r in results),

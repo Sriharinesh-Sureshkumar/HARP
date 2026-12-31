@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { getComparison, getFleet, getOtherNumbers, Problem, type Comparison, type DispatchResult, type DispatchRule, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
-import { CostFacts, dollars, PriceBoxes } from "./CostPanel";
+import { CostFacts, dollars, fuelWords, PriceBoxes } from "./CostPanel";
 import { BLAST, MARGIN, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText, type RocksText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
@@ -94,7 +94,7 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
         );
       })}
       <DispatchBoxes dispatch={text.dispatch} onDispatch={(change) => onText({ ...text, dispatch: { ...text.dispatch, ...change } })} box={box} />
-      <PriceBoxes costs={text.costs} onCosts={(change) => onText({ ...text, costs: { ...text.costs, ...change } })} box={box} />
+      <PriceBoxes fuel={text.fuel} onFuel={(fuel) => onText({ ...text, fuel })} costs={text.costs} onCosts={(change) => onText({ ...text, costs: { ...text.costs, ...change } })} box={box} />
       <Section title="Traffic"
         info={<>
           <p>Trucks do not overtake. Each one keeps the distance it needs to stop, with the driver's reaction time, plus one place in a queue. So it can stop even if the truck ahead stops dead.</p>
@@ -330,7 +330,7 @@ export function FleetResults({ mine, text, onText, drive, problem, onResult }: {
           <div className="route route-fastest">
             <h2>Moved in the shift <Info about="these results">
               <p>{result.worked_hours} h worked, with {result.loading.payload_t.toFixed(1)} t in each truck. Only loads dumped before the end count.</p>
-              <p>Fuel uses typical diesel figures, not a test of this engine, so it is shown as a range.</p>
+              <p>Fuel uses Caterpillar's figures for a generator with the same family of engine, not a test of this truck.</p>
               {!result.random && <p>Real queues would be longer, because real trips differ.</p>}
             </Info></h2>
             <Assumed things={[result.tonnes_without_traffic == null && !result.rockfalls && "trucks pass each other freely", !result.random && "every load takes the same time"]} />
@@ -345,8 +345,10 @@ export function FleetResults({ mine, text, onText, drive, problem, onResult }: {
             <p>{Math.round(result.solid_m3).toLocaleString("en")} m³ of solid rock in {result.trips} trips</p>
             <p>
               About {Math.round(result.fuel_litres.middle).toLocaleString("en")} L of fuel
-              ({Math.round(result.fuel_litres.low).toLocaleString("en")} to {Math.round(result.fuel_litres.high).toLocaleString("en")} L)
+              {result.fuel_litres.low < result.fuel_litres.high
+                && ` (${Math.round(result.fuel_litres.low).toLocaleString("en")} to ${Math.round(result.fuel_litres.high).toLocaleString("en")} L)`}
             </p>
+            {result.fuel_rate && fuelWords(result.fuel_rate) && <p className="assumed">{fuelWords(result.fuel_rate)}</p>}
           </div>
           {[...result.notes, ...result.loading.warnings].map((note) => <p key={note} className="warnings">{readable(note)}</p>)}
           {result.cost && <CostFacts cost={result.cost} question={answered} onTrucks={(trucks) => onText({

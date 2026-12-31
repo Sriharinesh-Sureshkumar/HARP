@@ -42,6 +42,7 @@ from harp.traffic import Drive, Traffic, join, way_for
 MOST_TRUCKS = 100  # for each shovel
 MOST_HAULS = 20
 MOST_HOURS = 24
+MOST_FUEL_L_PER_H = 1000  # chosen by us, to catch typing mistakes
 MOST_SPOTS = 20
 MOST_LOADS = 10_000
 MOST_RATE = 50_000  # tonnes an hour
@@ -118,8 +119,11 @@ class Shift:
     closure: Closure | None = None  # the ground a blast closes, and when
     rocks: RockPlan | None = None
     dispatch: Dispatch | None = None
+    fuel_l_per_h: float | None = None  # what a mine has measured, for each hour a truck works. None: HARP estimates it
 
     def __post_init__(self):
+        if self.fuel_l_per_h is not None and not 0 < self.fuel_l_per_h <= MOST_FUEL_L_PER_H:
+            raise PlanError(f"The fuel of a truck must be above 0 and at most {MOST_FUEL_L_PER_H} litres an hour.")
         for name, value, most in (("Shift length (hours)", self.hours, MOST_HOURS),
                                   ("Availability (%)", self.availability_percent, 100),
                                   ("Utilisation (%)", self.utilisation_percent, 100)):
@@ -546,6 +550,8 @@ def run(truck, hauls, load, shift, luck=None):
                                         (False, haul.empty_seconds, haul.empty_fuel)):
             if seconds:
                 fuel += litres * (driven[loaded] / seconds)
+        if shift.fuel_l_per_h is not None:
+            fuel = Fuel(1, 1, 1) * (shift.fuel_l_per_h * worked / 3600)
         behind = [v.behind for v in mine if v.go + v.drive <= end]
         arrivals = {side: sum(v.at_shovel == side for v in mine) or 1 for side in (True, False)}
         results.append(HaulResult(

@@ -306,7 +306,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
               {own
                 ? mine.assumptions?.length ? <p>Notes from the original map, before any edits: {mine.assumptions.join(" ")}</p> : null
                 : <p>Shovel positions are guesses. Crusher and dump positions are approximate. Slopes are smoothed to 12% at most.</p>}
-              <p>Fuel uses typical diesel figures, not a test of this engine.</p>
+              <p>Fuel uses Caterpillar's figures for a generator with the same family of engine, not a test of this truck. HARP's litres an hour are above Caterpillar's average, and the gap is not fully explained.</p>
             </Info></span>
           </p>
           <Assumed things={[!own && "shovel positions", !own && "road surface", "fuel use"]} />

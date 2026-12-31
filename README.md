@@ -25,13 +25,14 @@ After the setup in [Development](#development):
 Load: 83.5 t in 5 passes
 
 shovel_east to waste_dump_north_east, loaded
-  Shortest   15.49 km    48.0 min    154 L (136 to 172)
-  Fastest    15.73 km    47.5 min    152 L (135 to 170)
-  Fastest compared with shortest: +245 m, -32 s (-1.1%), -1.5 L
+  Shortest   15.49 km    48.0 min    142 L (138 to 146)
+  Fastest    15.73 km    47.5 min    141 L (136 to 145)
+  Fastest compared with shortest: +245 m, -32 s (-1.1%), -1.4 L
 ```
 
 These are model results for a Cat 777 on Bingham Canyon's mapped roads. The shovel
-positions are assumed. Fuel uses a general diesel range, not a figure for this engine.
+positions are assumed. Fuel uses Caterpillar's figures for a generator with the same family
+of engine, not a test of this truck, and HARP's litres an hour are above Caterpillar's average.
 
 Useful options: `--driving ultra-safe`, `--close ROAD`, `--speed-limit KMH`,
 `--max-grade PERCENT` and `--roads`. Run `harp route --help` for the rest.
@@ -136,7 +137,8 @@ cheapest number of trucks, or the cheapest fleet that moves a target:
 
 Most prices are from a [2026 memo of the North Dakota Public Service Commission](https://www.psc.nd.gov/sites/default/files/documents/jurisdiction/coal_mining/policy_memoranda/Pmemo16_var_cost_update_pkg_10-19-26.pdf)
 that prices a Cat 777. They are not Bingham Canyon's own. **Repairs and the shovel's cost are assumed**, and the shovel's cost
-changes the cheapest number of trucks a lot. Every price can be changed (`--price driver_per_h 60`). All of them, with
+changes the cheapest number of trucks a lot. **Fuel may be too high**: HARP estimates about 100 L an hour for each truck here, and Caterpillar saw 45 to 73 for a
+Cat 777G in use. If you have measured it, use `--fuel LITRES`. Every price can be changed (`--price driver_per_h 60`). All of them, with
 their sources, are in `harp/data/cost.json`.
 
 It is simplified: a queue at a shovel or dump does not block the road, trucks going opposite ways never wait for each

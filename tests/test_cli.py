@@ -24,8 +24,8 @@ def test_route_shows_time_fuel_range_and_the_warning(capsys):
     assert code == 0
     assert "loaded" in out and "safe driving" in out
     assert "83.5 t in 5 passes" in out
-    assert "Shortest   15.49 km    48.0 min    154 L (136 to 172)" in out
-    assert "Fastest    15.73 km    47.5 min    152 L (135 to 170)" in out
+    assert "Shortest   15.49 km    48.0 min    142 L (138 to 146)" in out
+    assert "Fastest    15.73 km    47.5 min    141 L (136 to 145)" in out
     assert "Not for real operating or safety decisions" in out
 
 
@@ -149,7 +149,9 @@ def test_fleet_cost(capsys):
     _, out, _ = run(capsys, *ask, "--cheapest", "--price", "shovel_per_h", 300)
     assert "Haulage cost on average: $" in out and "Cheapest tonne:" in out and "   cheapest" in out
     _, out, _ = run(capsys, *ask, "--cheapest", "--target", 999999)
-    assert "No fleet moved 999,999 t" in out
+    assert "No fleet moved 999,999 t" in out and "Fuel may be too high" in out
+    _, out, _ = run(capsys, *ask, "--fuel", 60)
+    assert "240 L (240 to 240)" in out and "Fuel may be too high" not in out
     for wrong, words in ((("--target", 5), "needs --cheapest"), (("--price", "gold", 5), "no price called 'gold'")):
         code, _, err = run(capsys, *ask, *wrong)
         assert code and words in err

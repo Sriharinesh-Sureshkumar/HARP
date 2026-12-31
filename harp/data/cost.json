@@ -20,10 +20,10 @@
              "https://ijsr.internationaljournallabs.com/index.php/ijsr/article/download/2843/1626/16378"]
   },
   "repairs_per_h": {
-    "low": 21, "value": 34, "high": 48,
+    "low": 42, "value": 49, "high": 55,
     "source": "assumed: repairs, oil, filters and wear parts. Not a quoted price. It is what is left of the memo's total for a 777 after every other part, with Cat's medium fuel use for the 777-07 and the 777G and the two tyre lives above, and 5% sales tax",
     "fuel_url": "https://wheelercat.com/wp-content/uploads/2023/01/Cat-Performance-Handbook-from-VST-fuel-consumption-2022-12-09T21-20-09.pdf",
-    "medium_fuel_gal_per_h": {"777-07": 15.63, "777G": 23.3}
+    "medium_fuel_gal_per_h": {"777-07": 13.13, "777G": 15.63}
   },
   "truck_price": {"value": 1905000, "source": "memo: list price of a 777 less 5%, without taxes"},
   "truck_resale": {"value": 1100000, "source": "memo: worth after 7 years and about 20,000 hours"},

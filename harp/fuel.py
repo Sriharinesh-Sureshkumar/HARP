@@ -2,8 +2,10 @@
 
 Pulling at full power burns the engine's most fuel. Pulling at part power burns
 proportionally less, down to the idle rate when braking, rolling downhill or waiting.
-The fuel used per unit of engine work is a general diesel range, not a figure for this
-engine, so every answer is a middle value with a low and a high.
+The fuel used per unit of engine work comes from a generator with the same family of
+engine, not from this truck, so every answer is a middle value with a low and a high.
+The real doubt is wider than that range. HARP's litres an hour are above Caterpillar's
+average for these trucks, and the gap is not fully explained.
 """
 
 import math

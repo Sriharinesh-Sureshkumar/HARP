@@ -24,6 +24,7 @@ class Truck:
     engine_kw: float
     fuel_kg_per_kwh: tuple  # (low, high) fuel used for each unit of engine work
     fuel_kg_per_l: float
+    fuel_seen_l_per_h: tuple  # (low, high) that Caterpillar saw in use
     idle_l_per_h: float
     body_m3: float  # loose rock the body holds when heaped
 
@@ -94,6 +95,7 @@ def load_truck(path=None):
         engine_kw=data["engine_net_power_kw"]["value"],
         fuel_kg_per_kwh=tuple(data["fuel"]["specific_consumption_kg_per_kwh"][x] for x in ("low", "high")),
         fuel_kg_per_l=data["fuel"]["density_kg_per_l"],
+        fuel_seen_l_per_h=tuple(data["fuel"]["seen_in_use"][x] for x in ("low", "high")),
         idle_l_per_h=data["fuel"]["idle"]["l_per_h"],
         body_m3=data["body_m3"]["heaped"],
     )

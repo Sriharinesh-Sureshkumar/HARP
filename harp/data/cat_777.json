@@ -134,16 +134,23 @@
     "friction": 0.3
   },
   "fuel": {
-    "note": "General range for diesel engines at full power, not a figure for this engine. Density is for the fuel bought by the mine in the study.",
+    "note": "From Caterpillar's sheet for a C32 marine generator engine: 199.9 to 211.4 g for each kWh of its own power, at 40 to 100% load. The truck has a C32B. HARP uses net power (704 kW), but the engine burns fuel for its gross power (765 kW), so both are multiplied by 765 / 704. Not a test of the truck's engine.",
     "source": {
-      "title": "Fuel consumption of the BelAz dump trucks, Mining & Metallurgy Engineering Bor, 3-4/2021, p. 32",
-      "url": "https://scindeks-clanci.ceon.rs/data/pdf/2334-8836/2021/2334-88362103029J.pdf"
+      "title": "Caterpillar, C32 Marine Generator Set, 590 and 874 bkW at 1500 rpm",
+      "url": "https://s7d2.scene7.com/is/content/Caterpillar/CM20210223-ddcab-de6e4"
     },
+    "engine_g_per_kwh": { "low": 199.9, "high": 211.4 },
+    "gross_power_kw": 765,
     "specific_consumption_kg_per_kwh": {
-      "low": 0.213,
-      "high": 0.268
+      "low": 0.217,
+      "high": 0.230
     },
-    "density_kg_per_l": 0.8318,
+    "density_kg_per_l": 0.8389,
+    "seen_in_use": {
+      "note": "Cat 777G in North America, 50% idling for the low and 10% for the high. From the table named under idle. Litres an hour.",
+      "low": 45,
+      "high": 73
+    },
     "idle": {
       "note": "Worked out, not listed. The sheet gives 12, 15.63 and 19.27 US gal/h for the 777G at 50%, 30% and 10% idling. A straight line through them gives 2.91 US gal/h when idling.",
       "source": {

@@ -1,12 +1,13 @@
 // What a user types about a shift with several trucks. The limits are in harp/fleet.py.
 
 import blastData from "../../harp/data/blast.json";
+import breakData from "../../harp/data/breakdown.json";
 import costData from "../../harp/data/cost.json";
 import crusherData from "../../harp/data/crusher.json";
 import dispatchData from "../../harp/data/dispatch.json";
 import rockfallData from "../../harp/data/rockfall.json";
 import variationData from "../../harp/data/variation.json";
-import type { DispatchRule, FleetSettings, MineMap, ShownShift } from "./api";
+import type { BreakRates, DispatchRule, FleetSettings, MineMap, ShownShift } from "./api";
 import { placeName } from "./format";
 
 export interface FleetText {
@@ -19,6 +20,7 @@ export interface FleetText {
   blast: BlastText;
   rocks: RocksText;
   dispatch: DispatchText;
+  breaks: BreakText;
   costs: CostText;
   fuel: string; // measured litres an hour
   luck: LuckText;
@@ -31,6 +33,14 @@ export interface RocksText {
   clear: string;
   picked: { road: string; minute: string }[]; // on roads the user chose
 }
+
+export type BreakText = { on: boolean } & Record<keyof BreakRates, string>;
+
+/** The usual hours. Their source is in harp/data/breakdown.json. */
+export const BREAKS: BreakRates = {
+  truck_between_h: breakData.truck.between_h, truck_repair_h: breakData.truck.repair_h,
+  shovel_between_h: breakData.shovel.between_h, shovel_repair_h: breakData.shovel.repair_h, patience_min: breakData.patience_min.value,
+};
 
 export type CostText = Record<string, string>; // price -> what was typed
 
@@ -91,6 +101,7 @@ export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "",
   blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" },
   rocks: { random: false, number: "", clear: "", picked: [] },
   dispatch: { on: false, rule: "soonest", ratio: "", margin: "" },
+  breaks: { on: false, truck_between_h: "", truck_repair_h: "", shovel_between_h: "", shovel_repair_h: "", patience_min: "" },
   costs: {}, fuel: "",
   luck: { on: true, shifts: "", seed: 1, show: "typical" }, traffic: true };
 
@@ -121,7 +132,7 @@ export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
   return { dump: typed && dumps(mine).includes(typed.dump) ? typed.dump : normalDump(mine, shovel), trucks: typed?.trucks ?? TRUCKS };
 }
 
-type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "dispatch" | "prices" | "fuel_l_per_h" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
+type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "breakdowns" | "dispatch" | "prices" | "fuel_l_per_h" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
 
 /** What to send, or a sentence that says what to correct. A shovel with 0 trucks is left out. */
 export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
@@ -191,6 +202,14 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
       picked: picked.map(({ road, minute }) => ({ road, minute: Number(minute.trim() || ROCKS.minute) })) };
     if (![wanted.clear_min, ...wanted.picked.map((fall) => fall.minute)].every(Number.isFinite)) return "The rockfall boxes must hold numbers.";
     part.rockfalls = wanted;
+  }
+  const { breaks } = text;
+  if (breaks.on) {
+    if (blast.on || part.rockfalls) return `Choose breakdowns or ${blast.on ? "a blast" : "rockfalls"}, not both in one shift. Switch one of them off.`;
+    const rates = { ...BREAKS };
+    for (const name of Object.keys(BREAKS) as (keyof BreakRates)[]) if (breaks[name].trim()) rates[name] = Number(breaks[name]);
+    if (!Object.values(rates).every(Number.isFinite)) return "The breakdown boxes must hold numbers.";
+    part.breakdowns = rates;
   }
   const prices: Record<string, number> = {};
   for (const { name, label } of PRICES) {

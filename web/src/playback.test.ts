@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FleetResult, MineMap } from "./api";
-import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, headingTo, hopperAt, isClosed, laneOf, letter, lookOf, movedBy, queues, stateAt } from "./playback";
+import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, headingTo, hopperAt, isClosed, laneOf, letter, lookOf, movedBy, queues, shovelBroken, stateAt } from "./playback";
 import { ruleWidth } from "./width";
 
 // A straight road 1,000 m east. Loaded trucks take 100 s and empty trucks 50 s.
@@ -234,5 +234,31 @@ describe("dispatch", () => {
     expect([10, 100, 170, 190, 300].map((time) => headingTo(truck, time))).toEqual(["s", "d", "d", "t", "d"]);
     expect([179, 180].map((time) => movedBy(sent, time).get("d"))).toEqual([0, 80]);
     expect(truck.visits.map((visit) => visit.steered)).toEqual([false, true, false]);
+  });
+});
+
+describe("breakdowns", () => {
+  // The truck breaks down half way, from 60 to 100. Later it leaves the broken shovel s for the shovel t, 1,000 m east.
+  const visits = [[0, 1, 0, 0, 50, 50, 10, 140, 80, 0, 0, 0], [0, 0, 190, 190, 220, 220, 200, 50, 80, 0, 0, 0], [0, 1, 270, 300, 300, 300, 300, 50, 0, 1, 0, 1], [0, 1, 350, 350, 400, 400, 360, 100, 80, 1, 0, 0]];
+  const broken = buildPlayback({
+    ...result, visits, hauls: [{ shovel: "s", dump: "d", working: 1 }, { shovel: "t", dump: "d", working: 0 }], routes: [result.routes[0], result.routes[0]],
+    late: { 0: [[0, 0], [50, 50], [50, 90], [100, 140]] }, repairs: { 0: [[100, 140]] },
+    detours: [{ roads, points: [[0, 0, 0, 0, 0, 36], [1000, 0, 100, 1000, 50, 36]] }], by_detour: { 2: 0 },
+    breakdowns: { events: [{ truck: 0, shovel: null, seconds: 100, until: 140 }, { truck: null, shovel: "s", seconds: 230, until: 900 }] },
+  } as unknown as FleetResult, { ...mine, places: [...mine.places, { id: "t", kind: "shovel", junction: "b" }] } as MineMap, {});
+  const truck = broken.trucks[0]!;
+  const seen = (time: number) => stateAt(truck, time, broken.timing);
+  it("stop a truck at the side of the road with its load, and let it go on", () => {
+    expect([99, 101, 139, 141].map((time) => seen(time).doing)).toEqual(["driving loaded", "broken down", "broken down", "driving loaded"]);
+    expect(seen(120)).toMatchObject({ kmh: 0, fill: 1 });
+    expect(seen(120).x).toBeCloseTo(500);
+    expect(seen(120).y).toBeLessThan(-2); // it drives east, so its right side is south
+    expect(seen(165).x).toBeCloseTo(750);
+  });
+  it("send an empty truck from a broken shovel to another one", () => {
+    expect(seen(280).doing).toBe("waiting to load");
+    expect(seen(325)).toMatchObject({ doing: "driving empty", fill: 0, trips: 1 });
+    expect([headingTo(truck, 325), seen(360).doing]).toEqual(["t", "loading"]);
+    expect([229, 230, 899, 900].map((time) => Boolean(shovelBroken(broken, "s", time)))).toEqual([false, true, true, false]);
   });
 });

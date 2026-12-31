@@ -449,3 +449,44 @@ def test_measured_fuel_takes_the_place_of_the_estimate():
     drives = {"dispatch": {"rule": "soonest"}, "hauls": [*request["hauls"], {"shovel": "shovel_south_low", "dump": "crusher", "trucks": 3}]}
     data = client.post("/api/fleet", json={**request, **drives, "fuel_l_per_h": 60}).json()
     assert data["fuel_litres"]["middle"] == pytest.approx(540, abs=1)
+
+
+def test_breakdowns_are_listed_and_the_trucks_can_be_followed():
+    hauls = [{"shovel": "shovel_east", "dump": "crusher", "trucks": 5}, {"shovel": "shovel_south_low", "dump": "crusher", "trucks": 5}]
+    request = {"hauls": hauls, "shifts": 3}
+    plain = client.post("/api/fleet", json=request).json()
+    assert plain["breakdowns"] is None and plain["repairs"] == {}
+    often = {"truck_between_h": 6, "truck_repair_h": 1, "shovel_between_h": 4, "shovel_repair_h": 2}
+    data = client.post("/api/fleet", json={**request, "breakdowns": often}).json()
+    found = data["breakdowns"]
+    assert found["patience_min"] == 30 and found["average_trucks"] > 1 and found["average_shovels"] > 1
+    assert found["tonnes_without"] == pytest.approx(plain["random"]["mean"]) and data["random"]["mean"] < plain["random"]["mean"]
+    assert {e["shovel"] for e in found["events"] if e["truck"] is None} <= {"shovel_east", "shovel_south_low"}
+    assert found["moved_trucks"] == sum(row[11] for row in data["visits"]) > 0
+    assert data["repairs"] and all(a < b for waits in data["repairs"].values() for a, b in waits)
+    now, orders = [0] * 5 + [1] * 5, {}
+    for i, row in enumerate(data["visits"]):
+        truck, to = row[0], row[9]
+        if row[11]:  # it left a broken shovel, and drives from that shovel to the next one
+            route = data["detours"][data["by_detour"][str(i)]]
+            assert route["points"][0][:2] == data["routes"][now[truck]]["loaded"]["points"][0][:2]
+            assert route["points"][-1][:2] == data["routes"][to]["loaded"]["points"][0][:2]
+        if row[1]:
+            orders.setdefault(now[truck], []).append((row[2], row[3]))
+        now[truck] = to
+    for visits in orders.values():  # the website searches these lists, so they must be in order
+        assert visits == sorted(visits) and [s for _, s in visits] == sorted(s for _, s in visits)
+    assert "only one of them" in problems(client.post("/api/fleet", json={**request, "breakdowns": {}, "blast": {"x": 0, "y": 0, "minute": 99}}))
+    assert "hours to repair a shovel" in problems(client.post("/api/fleet", json={**request, "breakdowns": {"shovel_repair_h": 0}}))
+
+
+def test_breakdowns_with_dispatch_and_without_traffic():
+    hauls = [{"shovel": "shovel_east", "dump": "crusher", "trucks": 3}, {"shovel": "shovel_south_high", "dump": "waste_dump_north_east", "trucks": 3}]
+    request = {"hauls": hauls, "shifts": 2, "breakdowns": {"truck_between_h": 5, "truck_repair_h": 1, "shovel_between_h": 4}}
+    fixed = client.post("/api/fleet", json=request).json()
+    data = client.post("/api/fleet", json={**request, "dispatch": {}}).json()
+    assert data["dispatch"]["tonnes_fixed"] == fixed["random"]["mean"]
+    free = client.post("/api/fleet", json={**request, "traffic": False}).json()
+    assert free["repairs"] and free["late"] == {}
+    rows = client.post("/api/fleet/compare", json={**request, "dispatch": {}}).json()["rows"]
+    assert rows[0]["tonnes"] == pytest.approx(fixed["random"]["mean"], abs=0.1)

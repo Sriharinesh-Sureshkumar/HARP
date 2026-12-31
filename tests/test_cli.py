@@ -155,3 +155,12 @@ def test_fleet_cost(capsys):
     for wrong, words in ((("--target", 5), "needs --cheapest"), (("--price", "gold", 5), "no price called 'gold'")):
         code, _, err = run(capsys, *ask, *wrong)
         assert code and words in err
+
+
+def test_fleet_with_breakdowns(capsys):
+    ask = ("fleet", "--haul", "shovel_east", "crusher", 4, "--haul", "shovel_south_low", "crusher", 4, "--shifts", 2)
+    _, out, _ = run(capsys, *ask, "--breakdowns", "--truck-breakdowns", 6, 1, "--shovel-breakdowns", 4, 2, "--patience", 10)
+    assert "truck-hours lost" in out and "broke down, repaired after" in out and "Trucks left a broken shovel" in out
+    assert "no breaks are counted" in out
+    code, _, err = run(capsys, *ask, "--breakdowns", "--rockfalls", 1)
+    assert code and "only one of them" in err

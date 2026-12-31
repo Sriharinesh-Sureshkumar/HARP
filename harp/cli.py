@@ -14,6 +14,7 @@ from dataclasses import fields, replace
 
 from harp import checker
 from harp.blast import Blast
+from harp.breakdown import Rates, with_breakdowns
 from harp.cheapest import SAME, cheapest
 from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
 from harp.cost import PARTS, RUNNING, Prices, average_fuel, shift_cost
@@ -93,7 +94,7 @@ def build_parser():
                        help="the trucks of one shovel. Repeat it for more shovels")
     fleet.add_argument("--hours", type=positive, default=Shift.hours, help="length of the shift. Normally 8")
     fleet.add_argument("--availability", type=positive, default=100.0, metavar="PERCENT",
-                       help="trucks that are not broken down. Normally 100, the best case")
+                       help="trucks that are not broken down when the shift starts. Normally 100, the best case")
     fleet.add_argument("--utilisation", type=positive, default=100.0, metavar="PERCENT",
                        help="share of the shift that is worked. Normally 100, the best case")
     fleet.add_argument("--fuel", type=positive, metavar="LITRES",
@@ -118,6 +119,14 @@ def build_parser():
                        help="random rockfalls in each shift, on the roads the trucks use. Normally none. Not a prediction")
     fleet.add_argument("--rockfall-clear", type=positive, default=NORMAL_CLEAR_MIN, metavar="MINUTES",
                        help=f"how long a road stays closed. Normally {NORMAL_CLEAR_MIN} (assumed)")
+    fleet.add_argument("--breakdowns", action="store_true",
+                       help="trucks and shovels also break down during the shift, as often as one mine recorded in a year")
+    fleet.add_argument("--truck-breakdowns", nargs=2, type=positive, default=(Rates.truck_between_h, Rates.truck_repair_h), metavar=("BETWEEN", "REPAIR"),
+                       help=f"with --breakdowns: a truck's average hours between them and to repair one. Normally {Rates.truck_between_h:g} {Rates.truck_repair_h:g}")
+    fleet.add_argument("--shovel-breakdowns", nargs=2, type=positive, default=(Rates.shovel_between_h, Rates.shovel_repair_h), metavar=("BETWEEN", "REPAIR"),
+                       help=f"with --breakdowns: the same for a shovel. Normally {Rates.shovel_between_h:g} {Rates.shovel_repair_h:g}")
+    fleet.add_argument("--patience", type=float, default=Rates.patience_min, metavar="MINUTES",
+                       help=f"with --breakdowns: trucks leave a shovel that has been broken this long. Normally {Rates.patience_min:g} (assumed)")
     fleet.add_argument("--dispatch", nargs="?", const=RULES[0], choices=RULES, metavar="RULE",
                        help="tell each truck its next shovel when it has tipped: soonest (where loading starts first, the normal rule), "
                             "queue (the shortest wait there) or idle (the shovel that runs out of trucks first)")
@@ -261,6 +270,11 @@ def show_fleet(options):
     fixed = hauls
     if options.dispatch:
         shift, hauls = with_dispatch(shift, hauls, (loaded, empty), options.dispatch, None, options.margin)
+    unbroken = shift
+    if options.breakdowns:
+        rates = Rates(*options.truck_breakdowns, *options.shovel_breakdowns, options.patience)
+        fixed = with_breakdowns(replace(shift, dispatch=None), fixed, (loaded, empty), rates, options.seed)[1]
+        shift, hauls = with_breakdowns(shift, hauls, (loaded, empty), rates, options.seed)
     if options.no_traffic:
         hauls, fixed = without_traffic(hauls), without_traffic(fixed)
     chances = lucks(filled, options.shifts, options.seed)
@@ -268,15 +282,15 @@ def show_fleet(options):
         ratio = options.strip_ratio
         if ratio is None and shift.dispatch.both:
             ratio = fixed_ratio(truck, fixed, filled, shift, chances)
-        shift = replace(shift, dispatch=replace(shift.dispatch, ratio=ratio))
-    without = run_many(truck, hauls, filled, shift, chances)
+        shift, unbroken = (replace(s, dispatch=replace(s.dispatch, ratio=ratio)) for s in (shift, unbroken))
+    without = run_many(truck, hauls, filled, unbroken, chances)
     if options.blast:
         shift = with_blast(shift, planned_blast(options, network), hauls, (loaded, empty))
     if options.rockfall or options.rockfalls:
         shift = with_rockfalls(shift, hauls, (loaded, empty), [Rockfall(road, number(minute, "The rockfall time"), options.rockfall_clear)
                                                                for road, minute in options.rockfall],
                                options.rockfalls, options.rockfall_clear, options.seed)
-    results = run_many(truck, hauls, filled, shift, chances) if options.blast or shift.rocks else without
+    results = run_many(truck, hauls, filled, shift, chances) if options.blast or shift.rocks or shift.breaks else without
     seen = summary(results)
     result = results[seen.typical]
 
@@ -289,7 +303,7 @@ def show_fleet(options):
         print("Everything below is the shift closest to the average")
     for i, ((_, _, trucks), h) in enumerate(zip(wanted, result.hauls)):
         print(f"\n{h.haul.shovel} to {h.haul.dump}, {h.haul.trucks} of {trucks} trucks {'start here' if options.dispatch else 'working'}")
-        if options.dispatch:
+        if options.dispatch or options.breakdowns:
             print(f"  {'Trucks':<21}{h.average_trucks:.1f} worked here on average")
         print(f"  {'Moved':<21}{h.tonnes:,.0f} t in {h.trips} trips, {h.solid_m3:,.0f} m3 solid")
         print(f"  {'Round trip':<21}{h.round_trip_seconds / 60:.1f} min without waiting, {h.haul.metres / 1000:.2f} km")
@@ -309,7 +323,8 @@ def show_fleet(options):
             print(f"  Averages of {min(options.shifts, TABLE_SHIFTS)} random shifts")
     print(f"\nWhole fleet: {result.tonnes:,.0f} t in {result.trips} trips, {result.solid_m3:,.0f} m3 solid, "
           f"{result.fuel.middle:,.0f} L ({result.fuel.low:,.0f} to {result.fuel.high:,.0f})")
-    rate = average_fuel(r.fuel for r in results).middle / sum(h.trucks for h in hauls) / shift.seconds * 3600
+    down = math.fsum(r.down_h for r in results) / len(results)
+    rate = average_fuel(r.fuel for r in results).middle / (sum(h.trucks for h in hauls) * shift.seconds / 3600 - down)
     if options.fuel is None and rate > truck.fuel_seen_l_per_h[1]:
         print("  Fuel may be too high: {:.0f} L an hour for each truck. Caterpillar saw {} to {} for a Cat 777G in use.\n"
               "    The gap is not fully explained. If you have measured it, use --fuel".format(rate, *truck.fuel_seen_l_per_h))
@@ -332,11 +347,29 @@ def show_fleet(options):
         print(f"    {rocks.rerouted} drives took another way. {rocks.waited_trucks} trucks waited, {rocks.waited_seconds / 3600:.1f} truck-hours "
               f"in all.\n    Without rockfalls: {summary(without).mean:,.0f} t{' on average' if options.shifts else ''}. "
               "How often rock falls and the clearing time are assumed")
+    if breaks := result.breaks:
+        show_breakdowns(breaks, result, results, hauls, without)
     for note in result.notes:
         print(f"  Note: {note}")
     if shift.availability_percent == shift.utilisation_percent == 100:
-        print("  Note: a best case. No breakdowns and no breaks, unless you set --availability and --utilisation.")
+        print("  Note: no breaks are counted, unless you set --utilisation." if options.breakdowns else
+              "  Note: a best case. No breakdowns and no breaks, unless you set --breakdowns, --availability and --utilisation.")
     print(f"\n{'Trucks pass each other freely here.' if options.no_traffic else 'Trucks do not overtake, and keep a gap they can stop in.'}\n{WARNING}")
+
+
+def show_breakdowns(breaks, result, results, hauls, without):
+    names = [h.shovel for h in hauls]
+    count = [sum((e.truck is None) == shovel for r in results for e in r.breaks.events) / len(results) for shovel in (False, True)]
+    down = math.fsum(r.down_h for r in results) / len(results)
+    print(f"  Breakdowns: {count[0]:.1f} trucks and {count[1]:.1f} shovels a shift on average, {down:.1f} truck-hours lost. "
+          f"Without them: {summary(without).mean:,.0f} t")
+    for e in breaks.events:
+        who = names[e.haul] if e.truck is None else f"A truck of {names[e.haul]}"
+        print(f"    {e.seconds / 60:.0f} min: {who} broke down, repaired after {(e.until - e.seconds) / 60:,.0f} min")
+    if not breaks.events:
+        print("    None in this shift")
+    print(f"    Trucks left a broken shovel {breaks.moved_trucks} times. The hours come from one mine's 100 t trucks and its shovel.\n"
+          "    Using them for a Cat 777 is assumed, and so is how much each repair differs")
 
 
 def asked_prices(options):
@@ -356,7 +389,8 @@ def show_cost(options, network, truck, filled, shift, prices, trucks, hauls, res
     """hauls: with fixed trucks."""
     waste = [network.places[h.dump].kind != "crusher" for h in hauls]
     ore, rock = (math.fsum(h.tonnes for r in results for h, w in zip(r.hauls, waste) if w == kind) / len(results) for kind in (False, True))
-    cost = shift_cost(prices, shift, trucks, sum(h.trucks for h in hauls), len(hauls), average_fuel(r.fuel for r in results), ore + rock, ore)
+    cost = shift_cost(prices, shift, trucks, sum(h.trucks for h in hauls), len(hauls), average_fuel(r.fuel for r in results), ore + rock, ore,
+                      math.fsum(r.down_h for r in results) / len(results))
     print(f"  Haulage cost{' on average' if options.shifts else ''}: {dollars(cost.per_tonne())} US for each tonne moved, "
           f"{dollars(cost.per_ore_tonne)} for each tonne of ore")
     print(f"    Running the trucks {dollars(cost.per_tonne(RUNNING))}. " + ", ".join(
@@ -379,7 +413,7 @@ def show_cost(options, network, truck, filled, shift, prices, trucks, hauls, res
         print(f"    From {found.close[0]} to {found.close[1]} trucks, a tonne costs about the same (within {SAME:.0%})")
     if found.best and len(hauls) > 1 and 1 in found.best.trucks:
         print("    A shovel gets only 1 truck, so leaving it out may be cheaper. Search again without it to check")
-    print("    For fixed trucks, without rockfalls or a blast. The shovel's cost is assumed, and changes this answer a lot")
+    print("    For fixed trucks, without rockfalls, breakdowns or a blast. The shovel's cost is assumed, and changes this answer a lot")
 
 
 def show_dispatch(options, shift, result, truck, fixed, hauls, filled, chances):

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { type BlastPlan, type FallenRock, clockText, headingTo, hopperAt, isClosed, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
+import { type BlastPlan, type FallenRock, clockText, headingTo, hopperAt, isClosed, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks, shovelBroken } from "./playback";
 import { placeName } from "./format";
 import { Assumed, Info } from "./Info";
 
@@ -40,7 +40,7 @@ export function Player({ show, onShowNames, machines, onMachines, dragline, onDr
       for (const tag of document.querySelectorAll<HTMLElement>("[data-waiting]")) {
         const count = waiting.get(tag.dataset.waiting!) ?? 0;
         const hopper = playback.hoppers.get(tag.dataset.waiting!);
-        const words = [count && `${count} waiting`, hopper && `hopper ${Math.round((100 * hopperAt(hopper, clock.time)) / hopper.size)}% full`]
+        const words = [shovelBroken(playback, tag.dataset.waiting!, clock.time) && "broken down", count && `${count} waiting`, hopper && `hopper ${Math.round((100 * hopperAt(hopper, clock.time)) / hopper.size)}% full`]
           .filter(Boolean).join(", ");
         if (tag.textContent !== words) tag.textContent = words;
       }

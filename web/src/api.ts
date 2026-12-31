@@ -123,6 +123,7 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   crushers: Record<string, { rate_t_per_h?: number; hopper_t?: number }>;
   blast?: { x: number; y: number; minute: number; clear_m?: number; close_before_min?: number; reopen_after_min?: number };
   rockfalls?: { picked: { road: string; minute: number }[]; number: number; clear_min: number };
+  breakdowns?: BreakRates;
   dispatch?: { rule: DispatchRule; ratio?: number; margin_loads?: number };
   fuel_l_per_h?: number; // measured, for each hour a truck works
   prices?: Record<string, number>; // the names are in harp/cost.py
@@ -133,6 +134,25 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   seed?: number;
   show?: ShownShift; // which of them to describe in full
   traffic?: boolean; // false: trucks pass each other freely
+}
+
+/** Average hours, and the minutes before trucks leave a broken shovel. */
+export interface BreakRates {
+  truck_between_h: number;
+  truck_repair_h: number;
+  shovel_between_h: number;
+  shovel_repair_h: number;
+  patience_min: number;
+}
+
+/** What broke in the shift shown, and what breakdowns cost on average. */
+export interface BreakdownsResult extends BreakRates {
+  events: { truck: number | null; shovel: string | null; seconds: number; until: number; where: "road" | "shovel" | "dump" }[];
+  down_h: number; // hours that trucks stood broken, added up
+  moved_trucks: number; // times a truck left a broken shovel
+  average_trucks: number; // breakdowns in a shift
+  average_shovels: number;
+  tonnes_without: number;
 }
 
 export type ShownShift = "typical" | "lowest" | "highest" | number; // a number keeps the same random shift, from 0
@@ -234,7 +254,7 @@ export interface FleetResult {
   notes: string[];
   hauls: HaulResult[];
   routes: { loaded: DrivenRoute; empty: DrivenRoute }[]; // for each haul
-  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave, go, ready, drive, tonnes, the haul it goes to next, 1 if ore or waste was behind
+  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave, go, ready, drive, tonnes, the haul it goes to next, 1 if ore or waste was behind, 1 if it left a broken shovel
   random?: RandomShifts | null; // null when every trip takes its planned time
   moved_to?: Record<string, number>; // tonnes to each dump, on average over the random shifts
   late?: Record<string, number[][]>; // drives held up by others: visit number -> [planned, real seconds since it set off]
@@ -242,6 +262,8 @@ export interface FleetResult {
   blast?: BlastResult | null;
   rockfalls?: RockfallsResult | null;
   dispatch?: DispatchResult | null;
+  breakdowns?: BreakdownsResult | null;
+  repairs?: Record<string, number[][]>; // times a truck stood broken: visit number -> [from, to]
   detours?: DrivenRoute[]; // ways round a closed road, or to another shovel
   by_detour?: Record<string, number>; // visit number -> its place in detours
   blocks?: Record<string, number[][]>; // waits for rock: visit number -> [from, to]

@@ -2073,3 +2073,86 @@ Before the launch: this chart, then breakdowns. For a slow free server: measure 
 `npm run build`: succeeded.
 
 **Next:** breakdowns of trucks and shovels, starting with published figures and options.
+
+## 2026-12-31: Task 35, breakdowns of trucks and shovels
+
+**Terms:** hours between breakdowns (MTBF) is how long a machine runs, on average, from a repair to its next breakdown.
+Hours to repair (MTTR) is how long it then stands.
+
+**Options and choices (all by the owner, all as recommended)**
+
+| Question | Options | Choice and why |
+|---|---|---|
+| What breaks | Trucks, or trucks and shovels | Both. One broken shovel stops ten trucks |
+| Whose hours | One Indian mine, or Caterpillar's 2005 benchmarks (repairs of 3 to 6 h) | The Indian mine: records from real use, with the longer repairs. All four numbers can be changed |
+| A broken truck | Blocks the road, or pulls aside | Pulls aside. Others pass slowly. Room to pull aside is assumed |
+| Trucks of a broken shovel | Wait, leave at once, or leave after a while | A supervisor sends them away after 30 minutes (assumed, can be changed) |
+
+**Figures:** four 100 t trucks and one 12 m3 shovel, one year.
+Trucks together: 83 h between breakdowns, 22.5 h to repair. Shovel: 43.7 h and 4.7 h. For each machine, breakdowns times
+(running + repair) should give 8,760 h, a year. It does for four of the five. The first truck gives 8,447 h.
+
+**What was done**
+- `harp/breakdown.py`. Off by default, so earlier results stay the same.
+- Every plan meets the same shovel breakdowns, and each truck has its own random numbers, so plans can be compared.
+- A truck finishes the road it is on, pulls aside at the junction or stop, and later drives on with its load.
+- A shovel finishes the truck it is loading. Its queue waits, and then leaves for the shovel with the fewest trucks for
+  what it can load. Fixed trucks go home after the repair. With dispatch, trucks that tip skip a broken shovel at once.
+- A broken truck burns no fuel and costs no tyres or repairs per hour. Its driver and its price are still paid.
+- In the command, the API and the website: notes, control room, a red cross on the map, and a label in 3D.
+
+**Availability is not counted twice.** The availability box means trucks that are broken when the shift starts.
+Breakdowns come on top, during the shift.
+
+**Measured (Bingham Canyon, 8 hours, 10 trucks at each of 3 shovels, 30 random shifts)**
+
+| | Tonnes | A tonne |
+|---|---|---|
+| No breakdowns | 23,081 | $3.42 |
+| Breakdowns | 21,507 (8 in 10 shifts: 19,292 to 22,806) | $3.60 |
+| Breakdowns, and 79% availability at the start (7 of 10 trucks) | 15,459 | $4.07 |
+
+On average 2.7 trucks and 0.6 shovels broke in a shift. 79% is the study's own share: 83 / (83 + 22.5).
+
+**Dispatch against fixed trucks, again (100 other shifts, best split 12/7/11)**
+
+| | Best fixed split | Dispatch, loads soonest | Difference |
+|---|---|---|---|
+| No breakdowns | 23,635 t | 23,303 t | -1.4% (give or take 0.1) |
+| Breakdowns | 22,162 t | 21,745 t | -1.9% (0.5) |
+| Breakdowns, supervisor waits 24 h | 21,667 t | 21,652 t | -0.1% (0.6), no real difference |
+
+Dispatch still loses. Its gain in breakdowns is leaving a broken shovel, and a supervisor already does that. The two other rules did
+worse. Dispatch was held to the best split's average mix of ore and waste.
+
+**Checks**
+- By hand: one shovel broken from 1 h to 2 h, and one truck broken for 30 minutes.
+- Over 3,000 made-up days, the share of time a shovel is broken matches the formula within 3%.
+- No truck is lost, a shovel loads one truck at a time and none while broken, and truck time adds up.
+- Machines that almost never break give the same tonnes as breakdowns switched off.
+- In a browser: Bingham Canyon on a wide screen, 3D and a phone. A map from files was tried through the API only.
+
+**Problems and fixes**
+- Whole routes were one piece of road, so a truck could only stop at the ends. With breakdowns, each road is its own piece.
+- The fuel rate divided by hours that broken trucks did not work. It now leaves them out.
+
+**Assumed:** using a 100 t truck's and a 12 m3 shovel's hours here, how much repair times differ (exponential curve), 30
+minutes, 20 seconds to pass a broken truck, room to pull aside, and using the study's clock hours as shift hours.
+
+**Known limits:** no crusher breakdowns, no planned servicing. All shovels work at the start. Not with a blast or
+rockfalls yet. The cheapest-fleet search leaves breakdowns out. A shift now takes about 12 s here instead of 7 s, and the comparison about 65 s.
+Speed is part of the next task.
+
+**Files:** new `harp/breakdown.py`, `harp/data/breakdown.json`, `tests/test_breakdown.py`. Changed `harp/fleet.py`, `harp/traffic.py`,
+`harp/dispatch.py`, `harp/rockfall.py`, `harp/fair.py`, `harp/cheapest.py`, `harp/cost.py`, `harp/cli.py`, `api/main.py`, `README.md`,
+`tests/test_dispatch.py`, `tests/test_api.py`, `tests/test_cli.py`, and in `web/src`: `App.tsx`, `ControlRoom.tsx`, `CostPanel.tsx`,
+`FleetPanel.tsx`, `Player.tsx`, `api.ts`, `fleet.ts`, `playback.ts`, `trucks2d.ts`, `trucks3d.ts`, `styles.css`, `fleet.test.ts`,
+`playback.test.ts`.
+
+**Commands and results:** `python -m pytest -q`: 855 passed, 1 expected failure (road 2). `npm test`: 198 passed.
+`npm run build`: succeeded.
+
+**Sources:** https://www.iieta.org/journals/mmep/paper/10.18280/mmep.050414 and, compared but not used, Caterpillar's performance
+metrics of 2005, in a copy at https://pdfcoffee.com/cat-performance-metrics-for-mobile-mining-equipment-version-11pdf-pdf-free.html
+
+**Next:** a trial deployment, with speed measured on the real server.

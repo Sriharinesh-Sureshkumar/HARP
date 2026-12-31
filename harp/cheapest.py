@@ -7,7 +7,7 @@ Cheap tonnes are easy to find by digging only the nearest rock. So every fleet m
 waste as the one asked for. All shovels stay in use, with at least one truck each.
 
 Fleets are weighed on practice shifts, and the ones shown are then scored on others. Trucks keep their shovel here,
-and rockfalls and blasts are left out, because a fleet is bought long before anybody knows about them.
+and rockfalls, blasts and breakdowns are left out, because a fleet is bought long before anybody knows about them.
 """
 
 import math
@@ -65,7 +65,7 @@ def cheapest(truck, hauls, load, shift, prices, waste, chances, seed, target_t=N
     """hauls: with the trucks that work now. waste: for each haul, does it dig waste? target_t: tonnes for each shift."""
     if target_t is not None and not 0 < target_t <= 1e7:
         raise PlanError("The target must be above 0 and at most 10,000,000 tonnes.")
-    base = replace(shift, dispatch=None, rocks=None, closure=None)
+    base = replace(shift, dispatch=None, rocks=None, closure=None, breaks=None)
     random = chances[0] is not None
     practice = lucks(load, PRACTICE_SHIFTS, f"{seed}/practice") if random else [None]
     chances = chances[:SCORED_SHIFTS]

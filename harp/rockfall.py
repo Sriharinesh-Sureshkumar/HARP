@@ -294,6 +294,8 @@ def with_rockfalls(shift, hauls, trips, picked=(), number=0, clear_min=NORMAL_CL
     if shift.closure:
         raise PlanError("Plan a blast or rockfalls, but not both in one shift. HARP cannot yet keep a truck on another way "
                         "clear of a blast.")
+    if shift.breaks:
+        raise PlanError("Plan breakdowns, a blast or rockfalls, but only one of them in one shift.")
     if number != int(number) or not 0 <= number <= MOST_ROCKFALLS or len(picked) > MOST_ROCKFALLS:
         raise PlanError(f"Use at most {MOST_ROCKFALLS} random and {MOST_ROCKFALLS} picked rockfalls. Both must be whole numbers.")
     if not 1 <= clear_min <= 24 * 60:

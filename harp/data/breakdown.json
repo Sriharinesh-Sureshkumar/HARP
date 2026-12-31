@@ -1,0 +1,20 @@
+{
+  "note": "How often machines break down, and how long repairs take. From one mine's records of one year, not from Bingham Canyon.",
+  "study": {
+    "title": "Harish Kumar, Choudhary and Murthy, 2018: Reliability-based preventive maintainability analysis of shovel-dumper system in surface coal mine",
+    "url": "https://www.iieta.org/journals/mmep/paper/10.18280/mmep.050414",
+    "table": "Table 1. For each machine: failures in the year, hours between failures, hours to repair",
+    "trucks": {
+      "D1, BEML 100 t": [54, 117.35, 39.08],
+      "D2, BEML 100 t": [46, 138.48, 51.96],
+      "D3, Komatsu 100 t": [88, 78.42, 21.13],
+      "D4, Komatsu 100 t": [141, 54.80, 7.33]
+    },
+    "shovels": {"S1, Komatsu 12 m3": [181, 43.71, 4.69]}
+  },
+  "truck": {"between_h": 83, "repair_h": 22.5, "source": "study: the four trucks together. Using a 100 t truck's hours for a Cat 777 is assumed"},
+  "shovel": {"between_h": 43.7, "repair_h": 4.7, "source": "study: its one shovel. Using it for a Cat 6020 is assumed"},
+  "spread": {"source": "assumed: hours between breakdowns and hours to repair follow the exponential curve, where a machine never remembers how long it has run"},
+  "patience_min": {"value": 30, "source": "assumed: how long a shovel is down before a supervisor sends its trucks to another one"},
+  "pass_s": {"value": 20, "source": "assumed: what a truck loses when it slows down to pass a broken one that stands at the side"}
+}

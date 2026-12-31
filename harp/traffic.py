@@ -181,7 +181,9 @@ class Drive:
     waiting: list = field(default_factory=list)  # drives that must know more about this one first
     ahead: tuple = (None, 0)  # the drive ahead on the stretch it is on, and that drive's stretch number
     plan: object = None  # with rockfalls: the Plan it follows now. It may change at a junction
-    waits: list = field(default_factory=list)  # (from, to) of waits at junctions for a closed road
+    waits: list = field(default_factory=list)  # (from, to) of waits at junctions, for a closed road or a repair
+    earlier: list = field(default_factory=list)  # the Passings before it broke down and pulled aside
+    set_off: float | None = None  # when the whole drive began, if that was before a repair
 
     @property
     def end(self):
@@ -203,8 +205,10 @@ class Drive:
     def progress(self):
         """[(planned seconds, real seconds since it set off)]: straight lines between them follow it to 0.5 s."""
         points, base = [(0.0, 0.0)], 0.0
-        for one, stretch in zip(self.passed, self.way):  # the same roads, but another way can change the planned seconds
-            points += [(base + s, one.at(i) - self.go) for i, s in enumerate(stretch.seconds)]
+        go = self.go if self.set_off is None else self.set_off
+        done = [(one, one.stretch) for one in self.earlier]
+        for one, stretch in done + list(zip(self.passed, self.way)):  # the same roads, but another way can change the planned seconds
+            points += [(base + s, one.at(i) - go) for i, s in enumerate(stretch.seconds)]
             base += stretch.seconds[-1]
         return simpler(points)
 
@@ -239,7 +243,16 @@ class Traffic:
         drive.ahead = (None, 0) if self.free else self.last.get(stretch.road, (None, 0))
         drive.passed.append(Passing(stretch, time, drive.slow, self.rocks.holds(stretch) if self.rocks else None))
         self.last[stretch.road] = drive, number
-        finished, todo = [], [drive]
+        return self._work_out([drive])
+
+    def pull_aside(self, drive):
+        """The truck leaves the road at the junction it has reached, and those behind can pass. Returns what enter() does."""
+        drive.way = drive.way[:len(drive.passed)]
+        waiting, drive.waiting = drive.waiting, []
+        return self._work_out(waiting)
+
+    def _work_out(self, todo):
+        finished = []
         while todo:
             one = todo.pop()
             before = one.passed[-1].known

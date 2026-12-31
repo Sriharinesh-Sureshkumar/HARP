@@ -8,6 +8,7 @@ Nothing a user sends is stored. A user's own map is sent with every request.
 
 import hashlib
 import json
+import math
 import os
 import threading
 from collections import OrderedDict
@@ -26,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import harp
 from harp.blast import Blast
+from harp.breakdown import Rates, with_breakdowns
 from harp.cheapest import SAME, cheapest
 from harp.checker import check
 from harp.compare import PlanError, compare, fill, find_place, prepare, quickest, usual_load
@@ -141,6 +143,15 @@ class DispatchRequest(Limits):
     margin_loads: float = Field(MARGIN_LOADS, allow_inf_nan=False, description="Truckloads of imbalance that are allowed. Assumed.")
 
 
+class BreakdownsRequest(Limits):
+    """Trucks and shovels break down during the shift. Average hours. The normal values and their source are in harp/data/breakdown.json."""
+    truck_between_h: float = Field(Rates.truck_between_h, allow_inf_nan=False, description="A truck's hours from a repair to its next breakdown.")
+    truck_repair_h: float = Field(Rates.truck_repair_h, allow_inf_nan=False)
+    shovel_between_h: float = Field(Rates.shovel_between_h, allow_inf_nan=False)
+    shovel_repair_h: float = Field(Rates.shovel_repair_h, allow_inf_nan=False)
+    patience_min: float = Field(Rates.patience_min, allow_inf_nan=False, description="Minutes until a supervisor sends trucks away from a broken shovel. Assumed.")
+
+
 class PricesRequest(Limits):
     """US dollars. Anything left out keeps its usual price. The prices and their sources are in harp/data/cost.json."""
     fuel_per_l: float | None = Field(None, allow_inf_nan=False)
@@ -160,13 +171,14 @@ class FleetRequest(DriveRequest):
     """A shift. The limits are in harp/fleet.py."""
     hauls: list[HaulRequest] = Field(min_length=1, max_length=MOST_HAULS)
     hours: float = Field(Shift.hours, allow_inf_nan=False)
-    availability_percent: float = Field(100, allow_inf_nan=False, description="Share of the trucks not broken down.")
+    availability_percent: float = Field(100, allow_inf_nan=False, description="Share of the trucks not broken down when the shift starts.")
     utilisation_percent: float = Field(100, allow_inf_nan=False, description="Share of the shift that is worked.")
     dump_spots: dict[str, int] = Field(default_factory=dict, max_length=MOST_HAULS, description="Trucks that can dump at once. Normally 1.")
     crushers: dict[str, CrusherRequest] = Field(default_factory=dict, max_length=MOST_HAULS, description="Limits of the crushers in use.")
     blast: BlastRequest | None = None
     rockfalls: RockfallsRequest | None = None
     dispatch: DispatchRequest | None = None
+    breakdowns: BreakdownsRequest | None = None
     prices: PricesRequest = Field(default_factory=PricesRequest)
     fuel_l_per_h: float | None = Field(None, allow_inf_nan=False, description="Measured litres for each hour a truck works. Left out: estimated.")
     shifts: int = Field(NORMAL_SHIFTS, description="Random shifts to play. 0: every load and drive takes its planned time.")
@@ -316,7 +328,7 @@ def plan(request: PlanRequest):
 
 
 def fleet_plan(request):
-    """What a FleetRequest asks for: (truck, load, its Trips, its hauls, its shift, the same shift without a blast or rockfalls,
+    """What a FleetRequest asks for: (truck, load, its Trips, its hauls, its shift, the same shift without a blast, rockfalls or breakdowns,
     the hauls for fixed trucks)."""
     network = BINGHAM if request.map is None else read_map(request.map)
     truck, filled = filled_truck(request)
@@ -336,6 +348,10 @@ def fleet_plan(request):
                                 "shovel clear of a blast.")
             shift, hauls = with_dispatch(shift, hauls, trips, request.dispatch.rule, None, request.dispatch.margin_loads)
             without = shift
+        if request.breakdowns:
+            rates = Rates(**request.breakdowns.model_dump())
+            fixed = with_breakdowns(replace(shift, dispatch=None), fixed, trips, rates, request.seed)[1]
+            shift, hauls = with_breakdowns(shift, hauls, trips, rates, request.seed)
         if request.blast:
             shift = with_blast(shift, Blast(**request.blast.model_dump()), hauls, trips)
         if rocks := request.rockfalls:
@@ -349,7 +365,7 @@ def fleet_plan(request):
         ratio = request.dispatch.ratio
         if ratio is None and shift.dispatch.both:
             results = play_all(request, truck, fixed, filled, replace(without, dispatch=None),
-                               lucks(filled, request.shifts, request.seed), dispatch=None, rockfalls=None)
+                               lucks(filled, request.shifts, request.seed), dispatch=None, rockfalls=None, breakdowns=None)
             ratio = waste_for_ore(results, network)
         shift, without = (replace(s, dispatch=replace(s.dispatch, ratio=ratio)) for s in (shift, without))
     return truck, filled, trips, hauls, shift, without, fixed
@@ -373,6 +389,8 @@ class Played:
     tonnes: float
     moved_to: dict
     fuel: Fuel
+    down_h: float
+    broken: tuple  # (trucks, shovels) that broke down
 
 
 played = OrderedDict()  # what was asked -> [Played]. So showing another shift, or adding a blast, need not play them all again
@@ -390,7 +408,9 @@ def play_all(request, truck, hauls, filled, shift, chances, **changes):
             moved_to = dict.fromkeys(result.dump_busy_percent, 0.0)
             for h in result.hauls:
                 moved_to[h.haul.dump] += h.tonnes
-            results.append(Played(result.tonnes, moved_to, result.fuel))
+            events = result.breaks.events if result.breaks else ()
+            trucks = sum(e.truck is not None for e in events)
+            results.append(Played(result.tonnes, moved_to, result.fuel, result.down_h, (trucks, len(events) - trucks)))
         with remembering:
             played[key] = results
             while len(played) > MOST_PLAYED:
@@ -412,16 +432,18 @@ def fleet(request: FleetRequest):
     if number >= len(chances):
         raise PlanError(f"There is no random shift number {number + 1}. Only {len(chances)} are played.")
     result = run(truck, hauls, filled, shift, chances[number])
-    rocks, dispatch = result.rocks, shift.dispatch
+    rocks, dispatch, breaks = result.rocks, shift.dispatch, result.breaks
+    average = lambda values: math.fsum(values) / len(results)
     detours, by_detour, found = [], {}, {}
     for i, v in enumerate(result.visits):
         if not v.plan and v.to == v.haul:
             continue
-        key = v.plan or (v.haul, v.to)
+        key = v.plan or (v.haul, v.to, v.moved)
         if key not in found:
             found[key] = len(detours)
+            start = hauls[v.haul].shovel if v.moved else hauls[v.haul].dump
             detours.append(route_points(trips[0 if v.at_shovel else 1], v.plan) if v.plan
-                           else drive_points(trips[1], hauls[v.haul].dump, hauls[v.to].shovel))
+                           else drive_points(trips[1], start, hauls[v.to].shovel))
         by_detour[i] = found[key]
     moved_to = {place: sum(r.moved_to[place] for r in results) / len(results) for place in result.dump_busy_percent}
     return {
@@ -433,12 +455,14 @@ def fleet(request: FleetRequest):
         "moved_to": {place: round(tonnes, 1) for place, tonnes in moved_to.items()},  # an average over the random shifts
         "fuel_litres": describe_fuel(result.fuel),
         # On average over the random shifts, for each hour a truck works, beside what Caterpillar saw in use.
-        "fuel_rate": {"l_per_h": round(average_fuel(r.fuel for r in results).middle / sum(h.trucks for h in hauls) / shift.seconds * 3600, 1),
+        "fuel_rate": {"l_per_h": round(average_fuel(r.fuel for r in results).middle
+                                         / (sum(h.trucks for h in hauls) * shift.seconds / 3600 - average(r.down_h for r in results)), 1),
                       "seen_l_per_h": truck.fuel_seen_l_per_h, "measured": request.fuel_l_per_h is not None},
         # Haulage only, on average over the random shifts.
         "cost": describe_cost(shift_cost(
             prices, shift, sum(h.trucks for h in request.hauls), sum(h.trucks for h in hauls), len(hauls), average_fuel(r.fuel for r in results),
-            sum(moved_to.values()), sum(tonnes for place, tonnes in moved_to.items() if trips[0].network.places[place].kind == "crusher"))),
+            sum(moved_to.values()), sum(tonnes for place, tonnes in moved_to.items() if trips[0].network.places[place].kind == "crusher"),
+            average(r.down_h for r in results))),
         "dump_busy_percent": {dump: round(busy, 1) for dump, busy in result.dump_busy_percent.items()},
         "crushers": {place: {"rate_t_per_h": c.limits.rate_t_per_h, "hopper_t": c.limits.hopper_t, "crushed_t": round(c.crushed_t, 1),
                              "left_t": round(c.left_t, 1), "busy_percent": round(c.busy_percent, 1)}
@@ -458,12 +482,20 @@ def fleet(request: FleetRequest):
             "clear_min": request.rockfalls.clear_min, "rerouted": rocks.rerouted, "waited_trucks": rocks.waited_trucks,
             "waited_seconds": round(rocks.waited_seconds, 1),
             "tonnes_without": round(summary(play_all(request, truck, hauls, filled, without, chances, blast=None, rockfalls=None)).mean, 1)},
+        # The breakdowns of the shift described, and what they cost on average.
+        "breakdowns": breaks and {
+            **request.breakdowns.model_dump(),
+            "events": [{"truck": e.truck, "shovel": hauls[e.haul].shovel if e.truck is None else None, "seconds": round(e.seconds, 1),
+                        "until": round(e.until, 1), "where": e.where} for e in breaks.events],
+            "down_h": round(result.down_h, 2), "moved_trucks": breaks.moved_trucks,
+            "average_trucks": round(average(r.broken[0] for r in results), 2), "average_shovels": round(average(r.broken[1] for r in results), 2),
+            "tonnes_without": round(summary(play_all(request, truck, hauls, filled, without, chances, breakdowns=None)).mean, 1)},
         "dispatch": dispatch and {
             "rule": dispatch.rule, "margin_loads": dispatch.margin_loads, "ratio": dispatch.ratio and round(dispatch.ratio, 4),
             "moved_ratio": (moved := waste_for_ore(results, trips[0].network)) and round(moved, 4),
             "changed": sum(v.to != v.haul and v.go < shift.seconds for v in result.visits),  # drives to another shovel than the last one
             # The same trucks, each fixed to its shovel. None: there are rockfalls, and it would take too long.
-            "tonnes_fixed": None if rocks else round(summary(play_all(request, truck, fixed, filled, replace(without, dispatch=None), chances,
+            "tonnes_fixed": None if rocks else round(summary(play_all(request, truck, fixed, filled, replace(shift, dispatch=None), chances,
                                                                       dispatch=None)).mean, 1)},
         # On average, if trucks could pass each other. None: they can, or there are rockfalls, where it would take too long.
         "tonnes_without_traffic": round(summary(play_all(request, truck, without_traffic(hauls), filled, shift, chances,
@@ -481,16 +513,18 @@ def fleet(request: FleetRequest):
         "note": "Prototype estimate. Not for real operating or safety decisions.",
         # Enough for the website to show where every truck is at any moment.
         "routes": routes,
-        "visit_columns": ["truck", "at_shovel", "arrive", "start", "leave", "go", "ready", "drive", "tonnes", "to", "steered"],
+        "visit_columns": ["truck", "at_shovel", "arrive", "start", "leave", "go", "ready", "drive", "tonnes", "to", "steered", "moved"],
         "visits": [[v.truck, int(v.at_shovel), round(v.arrive, 2), round(v.start, 2), round(v.leave, 2), round(v.go, 2),
-                    round(v.ready, 2), round(v.drive, 2), round(v.tonnes, 1), v.to, int(v.steered)] for v in result.visits],
+                    round(v.ready, 2), round(v.drive, 2), round(v.tonnes, 1), v.to, int(v.steered), int(v.moved)] for v in result.visits],
         # For drives held up by other trucks: visit number -> [planned seconds, real seconds since it set off], ...
         "late": {i: [[round(a, 1), round(b, 1)] for a, b in v.way.progress()] for i, v in enumerate(result.visits)
-                 if v.behind > 0.5 or any(start > v.go for start, _ in v.blocks)},
+                 if v.way and (v.behind > 0.5 or v.repairs or any(start > v.go for start, _ in v.blocks))},
         # Drives by another way than the usual one, or to another shovel than the last one: visit number -> its place in "detours".
         "detours": detours, "by_detour": by_detour,
         # Waits for rock: visit number -> [from, to], ... in seconds from the start of the shift.
         "blocks": {i: [[round(a, 1), round(b, 1)] for a, b in v.blocks] for i, v in enumerate(result.visits) if v.blocks},
+        # Times a truck stood broken on its next drive: visit number -> [from, to], ... in seconds from the start of the shift.
+        "repairs": {i: [[round(a, 1), round(b, 1)] for a, b in v.repairs] for i, v in enumerate(result.visits) if v.repairs},
     }
 
 
@@ -519,7 +553,7 @@ def compare_with_fixed(request: FleetRequest):
     return {"shifts": fair.shifts, "practice": fair.practice, "splits": fair.splits, "shovels": [h.shovel for h in hauls],
             "rows": [{"name": t.name, "trucks": t.trucks, "tonnes": round(t.mean, 1), "ratio": t.ratio and round(t.ratio, 3),
                       "cost_per_tonne": money(shift_cost(prices, shift, sum(owned(n, shift.availability_percent) for n in t.trucks), sum(t.trucks),
-                                                         len(hauls), t.fuel, t.mean, t.ore).per_tonne()),
+                                                         len(hauls), t.fuel, t.mean, t.ore, t.down_h).per_tonne()),
                       "better": sum(a > b for a, b in zip(t.tonnes, fair.best.tonnes))} for t in (fair.now, fair.best, *fair.rules)]}
 
 
@@ -527,8 +561,8 @@ def compare_with_fixed(request: FleetRequest):
 def cheapest_fleet(request: CheapestRequest):
     """The number of fixed trucks that makes a tonne cheapest, or that moves a target for the least money. Slow."""
     prices = asked_prices(request)
-    # Rockfalls, blasts and dispatch are left out: a fleet is bought long before.
-    request = request.model_copy(update={"dispatch": None, "blast": None, "rockfalls": None})
+    # Rockfalls, blasts, breakdowns and dispatch are left out: a fleet is bought long before.
+    request = request.model_copy(update={"dispatch": None, "blast": None, "rockfalls": None, "breakdowns": None})
     truck, filled, trips, hauls, shift, *_ = fleet_plan(request)
     waste = [trips[0].network.places[h.dump].kind != "crusher" for h in hauls]
     found = cheapest(truck, hauls, filled, shift, prices, waste, lucks(filled, request.shifts, request.seed), request.seed, request.target_t)

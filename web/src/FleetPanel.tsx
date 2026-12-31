@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { getComparison, getFleet, getOtherNumbers, Problem, type Comparison, type DispatchResult, type DispatchRule, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
 import { CostFacts, dollars, fuelWords, PriceBoxes } from "./CostPanel";
-import { BLAST, MARGIN, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText, type RocksText } from "./fleet";
+import { BLAST, BREAKS, MARGIN, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type BreakText, type FleetText, type RocksText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
 import type { Leaves } from "./sites";
@@ -46,11 +46,12 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
       })}
       <Section title="Shift and dump spots"
         assumed={[
-          !text.hours.trim() && "an 8 hour shift", !text.availability.trim() && "no breakdowns", !text.utilisation.trim() && "no breaks",
+          !text.hours.trim() && "an 8 hour shift", !text.availability.trim() && (text.breaks.on ? "every truck works at the start" : "no breakdowns"), !text.utilisation.trim() && "no breaks",
           [...used].some((dump) => !text.spots[dump]?.trim()) && "one truck dumping at a time",
         ]}
         info={<>
-          <p>Availability is the share of trucks not broken down. Broken trucks stay parked all shift.</p>
+          <p>Availability is the share of trucks not broken down when the shift starts. The others stay parked all shift.</p>
+          <p>Trucks that break down later are under “Breakdowns”. Use both for a realistic shift.</p>
           <p>Utilisation is the share of the shift that is worked. It makes the shift shorter.</p>
           <p>100% for both is the best case.</p>
         </>}>
@@ -117,7 +118,7 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
           <p>No two trips take the same time. HARP plays many shifts with random differences and shows their average and range.</p>
           <p>The smallest, average and largest times were measured on Cat 785 trucks at a coal mine (Enkhchuluun and others, 2023).</p>
           <p>HARP's planned drive is the fastest safe one, so a random drive is only ever slower. How much buckets differ is assumed.</p>
-          <p>Real shifts differ more than this range, because breakdowns, weather and slow drivers last for hours. HARP does not count those yet.</p>
+          <p>Real shifts differ more than this range, because weather and slow drivers last for hours. HARP does not count those. Breakdowns are off until you switch them on.</p>
         </>}>
         <fieldset className="choices">
           <legend>Trips</legend>
@@ -146,6 +147,7 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
       </Section>
       <BlastBoxes mine={mine} blast={text.blast} place={blastPlace(text, mine)} picking={picking} onPicking={onPicking}
         onBlast={(change) => onText({ ...text, blast: { ...text.blast, ...change } })} box={box} />
+      <BreakBoxes breaks={text.breaks} onBreaks={(change) => onText({ ...text, breaks: { ...text.breaks, ...change } })} box={box} />
       <RockBoxes rocks={text.rocks} onRocks={(change) => onText({ ...text, rocks: { ...text.rocks, ...change } })} box={box} />
     </div>
   );
@@ -229,6 +231,40 @@ function BlastBoxes({ mine, blast, place, picking, onPicking, onBlast, box }: {
           {box("Open after (min)", blast.after, String(BLAST.after), (after) => onBlast({ after }))}
         </div>
       </>}
+    </Section>
+  );
+}
+
+function BreakBoxes({ breaks, onBreaks, box }: {
+  breaks: BreakText; onBreaks: (change: Partial<BreakText>) => void;
+  box: (label: string, value: string, normal: string, onChange: (value: string) => void) => ReactNode;
+}) {
+  const usual = (name: keyof typeof BREAKS) => !breaks[name].trim();
+  return (
+    <Section title="Breakdowns"
+      assumed={breaks.on ? [
+        (usual("truck_between_h") || usual("truck_repair_h")) && "trucks break down as often as the 100 t trucks of one Indian mine",
+        (usual("shovel_between_h") || usual("shovel_repair_h")) && "shovels break down as often as the shovel there",
+        "how much repair times differ", "there is room to pull aside", usual("patience_min") && `trucks leave a broken shovel after ${BREAKS.patience_min} min`,
+      ] : []}
+      info={<>
+        <p>The usual hours come from one year of records at an open-pit coal mine in India (Harish Kumar and others, 2018). Newer or better kept machines break down less.</p>
+        <p>A broken truck rolls to the next junction or stop, pulls aside, and drives on once it is repaired. Others slow down to pass it.</p>
+        <p>A broken shovel finishes the truck it is loading. After some minutes a supervisor sends its trucks to a shovel that works. Fixed trucks go back when theirs is repaired.</p>
+        <p>Every machine works when the shift starts. For trucks that are already broken, lower the availability under “Shift and dump spots”.</p>
+        <p>The crusher never breaks down here. Breakdowns cannot be used with a blast or rockfalls yet.</p>
+      </>}>
+      <label className="tick">
+        <input type="checkbox" checked={breaks.on} onChange={(event) => onBreaks({ on: event.target.checked })} />
+        Trucks and shovels break down
+      </label>
+      {breaks.on && (
+        <div className="pair shift">
+          {([["truck_between_h", "Truck runs for (h)"], ["truck_repair_h", "Truck repair (h)"], ["shovel_between_h", "Shovel runs for (h)"],
+            ["shovel_repair_h", "Shovel repair (h)"], ["patience_min", "Leave a broken shovel after (min)"]] as const).map(([name, label]) =>
+            box(label, breaks[name], String(BREAKS[name]), (typed) => onBreaks({ [name]: typed })))}
+        </div>
+      )}
     </Section>
   );
 }
@@ -367,6 +403,26 @@ export function FleetResults({ mine, text, onText, drive, problem, onResult }: {
               </dl>
             </div>
           )}
+          {result.breakdowns && (
+            <div className="load-facts">
+              <h2>Breakdowns</h2>
+              <dl>
+                <div><dt>Moved without them</dt><dd>{tonnes(result.breakdowns.tonnes_without)}</dd></div>
+                <div><dt>Lost to them</dt><dd>{tonnes(result.breakdowns.tonnes_without - (result.random?.mean ?? result.tonnes))}</dd></div>
+                {result.random && <>
+                  <div><dt>Trucks that break, each shift</dt><dd>{result.breakdowns.average_trucks.toFixed(1)}</dd></div>
+                  <div><dt>Shovels that break, each shift</dt><dd>{result.breakdowns.average_shovels.toFixed(1)}</dd></div>
+                </>}
+              </dl>
+              <h3>In the shift shown</h3>
+              <dl>
+                <div><dt>Trucks that broke down</dt><dd>{result.breakdowns.events.filter((e) => e.truck !== null).length}</dd></div>
+                {result.breakdowns.events.filter((e) => e.shovel).map((e, i) => <div key={i}><dt>{placeName(e.shovel!)} broke</dt><dd>after {Math.round(e.seconds / 60)} min</dd></div>)}
+                <div><dt>Truck time lost, added up</dt><dd>{result.breakdowns.down_h.toFixed(1)} h</dd></div>
+                <div><dt>Trucks sent to another shovel</dt><dd>{result.breakdowns.moved_trucks}</dd></div>
+              </dl>
+            </div>
+          )}
           {result.rockfalls && (
             <div className="load-facts">
               <h2>Rockfalls</h2>
@@ -394,7 +450,7 @@ export function FleetResults({ mine, text, onText, drive, problem, onResult }: {
               </dl>
             </div>
           ))}
-          {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} question={answered} dispatched={Boolean(result.dispatch)} />)}
+          {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} question={answered} dispatched={Boolean(result.dispatch)} broken={Boolean(result.breakdowns)} />)}
         </>
       )}
       {busy && <p className="busy">Simulating the shift…</p>}
@@ -533,9 +589,9 @@ function OtherTrucks({ haul, question }: { haul: HaulResult; question: string })
   );
 }
 
-function HaulFacts({ haul, busy, question, dispatched }: { haul: HaulResult; busy: number; question: string; dispatched: boolean }) {
+function HaulFacts({ haul, busy, question, dispatched, broken }: { haul: HaulResult; busy: number; question: string; dispatched: boolean; broken: boolean }) {
   const rows = [
-    dispatched ? ["Trucks here, on average", (haul.average_trucks ?? haul.working).toFixed(1)] : ["Trucks working", haul.working === haul.trucks ? `${haul.trucks}` : `${haul.working} of ${haul.trucks}`],
+    dispatched || broken ? ["Trucks here, on average", (haul.average_trucks ?? haul.working).toFixed(1)] : ["Trucks working", haul.working === haul.trucks ? `${haul.trucks}` : `${haul.working} of ${haul.trucks}`],
     ["Moved", `${tonnes(haul.tonnes)} in ${haul.trips} trips`],
     ["Match factor", haul.match_factor.toFixed(2)],
     ["Trucks for a match factor of 1", haul.balanced_trucks.toFixed(1)],

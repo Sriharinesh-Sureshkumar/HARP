@@ -94,6 +94,7 @@ export function addTrucks(scene: THREE.Object3D, playback: Playback, centre: Cen
   const [turned, moved, part] = [new THREE.Matrix4(), new THREE.Matrix4(), new THREE.Matrix4()];
   const middle = new THREE.Vector3();
   let picked = -1;
+  let named = false;
 
   return {
     update: (time, stretch) => {
@@ -115,12 +116,16 @@ export function addTrucks(scene: THREE.Object3D, playback: Playback, centre: Cen
         at.setXYZ(i, middle.x, middle.y + 2, middle.z);
         kind.setXY(i, s.fill >= 0.5 ? 1 : 0, i === picked ? 1 : 0);
         labels[i]!.position.set(middle.x, middle.y + 5, middle.z);
+        const broken = s.doing === "broken down"; // always named, with "broken down" after it
+        labels[i]!.visible = broken || named || i === picked;
+        labels[i]!.element.classList.toggle("broken", broken);
       });
       for (const mesh of [base, body, rock]) mesh.instanceMatrix.needsUpdate = true;
       at.needsUpdate = kind.needsUpdate = true;
     },
     wear: (names, colours, nowPicked, showNames) => {
       picked = nowPicked;
+      named = showNames;
       const colour = new THREE.Color();
       const plain = new THREE.Color("#ffffff");
       colours.forEach((hex, i) => {
@@ -131,7 +136,6 @@ export function addTrucks(scene: THREE.Object3D, playback: Playback, centre: Cen
         paint.setXYZ(i, colour.r, colour.g, colour.b);
         kind.setY(i, i === picked ? 1 : 0);
         labels[i]!.element.textContent = names[i]!; // never HTML
-        labels[i]!.visible = showNames || i === picked;
       });
       for (const mesh of [base, body, rock]) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       paint.needsUpdate = kind.needsUpdate = true;

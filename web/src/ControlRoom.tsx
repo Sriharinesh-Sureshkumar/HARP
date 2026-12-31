@@ -3,12 +3,14 @@ import { useMemo, useState } from "react";
 import type { MineMap } from "./api";
 import { placeName } from "./format";
 import { Info } from "./Info";
-import { clockText, headingTo, movedBy, queues, stateAt, type Deed, type FallenRock, type FleetShow } from "./playback";
+import { clockText, headingTo, movedBy, queues, shovelBroken, stateAt, type Breakdown, type Deed, type FallenRock, type FleetShow } from "./playback";
 import { useClock } from "./Player";
 
 const REDRAW_MS = 400;
 const MOST_LINES = 40;
 const NOTE_STAYS_S = 600; // a rockfall's note stays this long after its road has opened
+
+const BREAK_NOTE_S = 1200; // a breakdown can last for days, so its note does not wait for the repair
 
 const minutes = (seconds: number) => clockText(seconds).slice(0, 5);
 
@@ -65,6 +67,40 @@ export function RockNotes({ show }: { show: FleetShow }) {
   );
 }
 
+const repairWords = ({ until }: Breakdown, now: number, end: number) =>
+  now >= until ? `Repaired at ${minutes(until)}.` : until < end ? `It will be repaired at ${minutes(until)}.` : "It will not be repaired in this shift.";
+
+/** A note for each breakdown as it happens. */
+export function BreakNotes({ show }: { show: FleetShow }) {
+  const { playback, clock, names, colours } = show;
+  useClock(clock);
+  const [closed, setClosed] = useState<Breakdown[]>([]);
+  const now = clock.time;
+  const notes = playback.broken.filter((one) => now >= one.from && now < Math.min(one.until, one.from + BREAK_NOTE_S) + NOTE_STAYS_S && !closed.includes(one)).slice(-2).reverse();
+  if (!notes.length) return null;
+  return (
+    <div className="rock-notes">
+      {notes.map((one) => {
+        const { truck, shovel, from } = one;
+        const name = truck === null ? placeName(shovel!) : `Truck ${names[truck]}`;
+        const left = truck === null ? playback.trucks.flatMap((t) => t.visits).filter((v) => v.moved && v.place === shovel && v.go >= from && v.go < one.until && v.go <= now).length : 0;
+        return (
+          <section key={`${name}/${from}`} className="rock-note" aria-label={`${name} broke down`}>
+            <h2 role="status">{truck !== null && <i className="swatch" style={{ background: colours[truck] }} />}{name} broke down at {minutes(from)}</h2>
+            <p>{repairWords(one, now, playback.seconds)}</p>
+            <p>{truck !== null ? "It has pulled aside, so others can pass slowly."
+              : left ? `${left} ${left === 1 ? "truck was" : "trucks were"} sent from its queue to another shovel.` : "Its trucks wait."}</p>
+            <div className="buttons">
+              {truck !== null && <button className="quiet-button" onClick={() => show.onPick(truck)}>Follow this truck</button>}
+              <button className="quiet-button" onClick={() => setClosed([...closed, one])}>Close</button>
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 interface Line {
   time: number;
   truck: number | null;
@@ -78,6 +114,13 @@ function logOf({ playback }: FleetShow, waste: (place: string) => boolean): Line
     { time: fall.opens, truck: null, words: `Road ${fall.road} is open again` },
     ...fall.deeds.map((deed) => ({ time: deed.seconds, truck: deed.truck, words: deedWords(deed) })),
   ]);
+  for (const { truck, shovel, from, until } of playback.broken) {
+    const who = shovel ? placeName(shovel) : "";
+    lines.push({ time: from, truck, words: `${who} broke down`.trim() }, { time: until, truck, words: `${who} works again`.trim() });
+  }
+  playback.trucks.forEach((truck, t) => truck.visits.forEach((visit) => {
+    if (visit.moved) lines.push({ time: visit.leave, truck: t, words: `left the broken ${placeName(visit.place).toLowerCase()} for ${placeName(visit.nextPlace).toLowerCase()}` });
+  }));
   if (playback.blast) lines.push(
     { time: playback.blast.closes, truck: null, words: "Blast area closed" }, { time: playback.blast.at, truck: null, words: "Blast" },
     { time: playback.blast.opens, truck: null, words: "Blast area open again" });
@@ -127,7 +170,7 @@ export function ControlRoom({ show, mine, target, onClose }: { show: FleetShow; 
               {playback.trucks.map((truck, i) => (
                 <tr key={truck.id} className={i === show.picked ? "now" : undefined}>
                   <th scope="row"><button className="quiet-button" onClick={() => show.onPick(i)}><i className="swatch" style={{ background: colours[i] }} />{names[i]}</button></th>
-                  <td className={/blocked road|held up/.test(states[i]!.doing) ? "late" : undefined}>{states[i]!.doing}</td>
+                  <td className={/blocked road|held up|broken/.test(states[i]!.doing) ? "late" : undefined}>{states[i]!.doing}</td>
                   <td>{placeName(headingTo(truck, now))}</td>
                   <td>{states[i]!.trips}</td>
                 </tr>
@@ -148,7 +191,7 @@ export function ControlRoom({ show, mine, target, onClose }: { show: FleetShow; 
             {target !== null && <div><dt>Target</dt><dd>{target.toFixed(2)}</dd></div>}
           </dl>
           <h3>Queues</h3>
-          <dl>{[...waiting].map(([place, n]) => <div key={place}><dt>{placeName(place)}</dt><dd>{n ? `${n} waiting` : "no queue"}</dd></div>)}</dl>
+          <dl>{[...waiting].map(([place, n]) => <div key={place}><dt>{placeName(place)}</dt><dd className={shovelBroken(playback, place, now) ? "late" : undefined}>{shovelBroken(playback, place, now) && "broken down, "}{n ? `${n} waiting` : "no queue"}</dd></div>)}</dl>
         </div>
         <div>
           <h3>What happened</h3>
@@ -160,7 +203,7 @@ export function ControlRoom({ show, mine, target, onClose }: { show: FleetShow; 
                 </li>
               ))}
             </ul>
-          ) : <p>Nothing yet. Rockfalls, blasts and dispatch orders appear here as they happen.</p>}
+          ) : <p>Nothing yet. Breakdowns, rockfalls, blasts and dispatch orders appear here as they happen.</p>}
         </div>
       </div>
     </section>

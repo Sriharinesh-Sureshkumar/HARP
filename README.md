@@ -128,6 +128,19 @@ only average times, not how long the next load will really take.
 did not win in any setup tried on Bingham Canyon's mapped roads.** With 30 trucks it moved 1.3% less than the best split (12, 7 and
 11 trucks). It did rescue a badly chosen split. Dispatch cannot be used with a blast yet.
 
+With `--breakdowns`, trucks and shovels also break down during the shift:
+
+```powershell
+.venv\Scripts\harp fleet --haul shovel_east crusher 10 --haul shovel_south_low crusher 10 --haul shovel_south_high waste_dump_north_east 10 --breakdowns
+```
+
+The usual hours come from one year of records at an open-pit coal mine in India
+([Harish Kumar and others, 2018](https://www.iieta.org/journals/mmep/paper/10.18280/mmep.050414)). A truck runs 83 hours on
+average and takes 22.5 to repair, a shovel 43.7 and 4.7. Using them for a Cat 777 is assumed. A broken truck pulls aside at the
+next junction or stop. After 30 minutes (assumed), a supervisor sends the trucks of a broken shovel to one that works.
+Every machine works at the start, so use `--availability` too, for trucks that are already broken. Breakdowns cannot be
+used with a blast or rockfalls yet. With breakdowns, dispatch moved 1.9% less than the best fixed split.
+
 On the website, **Control room** shows every truck, the queues, ore against waste, and what just happened.
 
 Each shift also has a **haulage cost** in US dollars for each tonne: fuel, drivers, tyres, repairs, owning the trucks, and

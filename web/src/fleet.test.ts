@@ -143,3 +143,16 @@ describe("prices", () => {
     expect(cheapestWords({ ...found, target_t: 60000, best: null })).toBe("No fleet moved 60,000 t. The most was 35,503 t.");
   });
 });
+
+describe("breakdowns", () => {
+  const ask = (change: Partial<typeof EMPTY.breaks>, more = {}) => readFleet({ ...EMPTY, ...more, breaks: { ...EMPTY.breaks, on: true, ...change } }, mine);
+  it("are off until asked for, and use the published hours", () => {
+    expect(readFleet(EMPTY, mine)).not.toHaveProperty("breakdowns");
+    expect(ask({ patience_min: "0" })).toMatchObject({ breakdowns: { truck_between_h: 83, truck_repair_h: 22.5, shovel_between_h: 43.7, shovel_repair_h: 4.7, patience_min: 0 } });
+  });
+  it("explain what to correct", () => {
+    expect(ask({ truck_repair_h: "long" })).toMatch(/must hold numbers/);
+    expect(ask({}, { blast: { ...EMPTY.blast, on: true } })).toMatch(/breakdowns or a blast, not both/);
+    expect(ask({}, { rocks: { ...EMPTY.rocks, random: true } })).toMatch(/breakdowns or rockfalls, not both/);
+  });
+});

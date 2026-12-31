@@ -120,7 +120,7 @@ function CheapestFleet({ question, onTrucks }: { question: string; onTrucks: (tr
             })}
           </tbody>
         </table>
-        <Assumed things={["the shovel's cost, which changes this answer a lot", "every shovel stays in use", "trucks keep their shovel", "no rockfalls or blast"]} />
+        <Assumed things={["the shovel's cost, which changes this answer a lot", "every shovel stays in use", "trucks keep their shovel", "no breakdowns, rockfalls or blast"]} />
         <p>Shovels in this order: {found.shovels.map((shovel) => placeName(shovel)).join(", ")}. Every fleet digs nearly the same mix of ore and waste as yours.</p>
         {found.best && found.best.trucks.join() !== found.now.trucks.join() && (
           <button className="quiet-button" onClick={() => onTrucks(Object.fromEntries(found.shovels.map((shovel, i) => [shovel, found.best!.trucks[i]!])))}>Use these trucks</button>

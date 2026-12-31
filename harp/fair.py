@@ -36,6 +36,7 @@ class Tried:
     ore: float  # on average
     waste: float
     fuel: Fuel  # on average
+    down_h: float = 0.0  # hours that trucks stood broken, on average
 
     @property
     def mean(self):
@@ -70,15 +71,15 @@ def moved(result, waste):
 def fixed_ratio(truck, hauls, load, shift, chances):
     """The tonnes of waste for each tonne of ore that fixed trucks move. None: there is no ore or no waste."""
     waste = shift.dispatch.waste
-    both = [moved(run(truck, hauls, load, replace(shift, dispatch=None, rocks=None), luck), waste) for luck in chances]
+    both = [moved(run(truck, hauls, load, replace(shift, dispatch=None, rocks=None, breaks=None), luck), waste) for luck in chances]
     ore, rock = (math.fsum(side) for side in zip(*both))
     return rock / ore if ore and rock else None
 
 
 def best_split(truck, hauls, load, shift, ratio, seed):
-    """(trucks at each shovel, how many splits were weighed). shift: without dispatch or rockfalls, because nobody knows
-    beforehand where rock will fall. waste says which hauls count as waste."""
-    base, waste = replace(shift, dispatch=None, rocks=None), shift.dispatch.waste
+    """(trucks at each shovel, how many splits were weighed). shift: without dispatch, rockfalls or breakdowns, because
+    nobody knows them beforehand. waste says which hauls count as waste."""
+    base, waste = replace(shift, dispatch=None, rocks=None, breaks=None), shift.dispatch.waste
     total = sum(h.trucks for h in hauls)
     if total > MOST_TRUCKS:
         raise PlanError(f"This comparison works for up to {MOST_TRUCKS} trucks in all. You have {total}.")
@@ -131,7 +132,8 @@ def compare_dispatch(truck, fixed_hauls, hauls, load, shift, chances, seed):
     def tried(name, which, where, split):
         results = [run(truck, with_trucks(which, split), load, where, luck) for luck in chances]
         ore, rock = (math.fsum(side) / len(results) for side in zip(*(moved(r, waste) for r in results)))
-        return Tried(name, split, tuple(r.tonnes for r in results), ore, rock, average_fuel(r.fuel for r in results))
+        return Tried(name, split, tuple(r.tonnes for r in results), ore, rock, average_fuel(r.fuel for r in results),
+                     math.fsum(r.down_h for r in results) / len(results))
     split, splits = best_split(truck, fixed_hauls, load, shift, shift.dispatch.ratio, seed)
     best = tried("best", fixed_hauls, fixed, split)
     now = tried("now", fixed_hauls, fixed, tuple(h.trucks for h in hauls))

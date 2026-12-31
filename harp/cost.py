@@ -115,12 +115,14 @@ class Cost:
         return self.total * (1 / self.ore) if self.ore else None
 
 
-def shift_cost(prices, shift, trucks, working, shovels, fuel, tonnes, ore):
+def shift_cost(prices, shift, trucks, working, shovels, fuel, tonnes, ore, down_h=0.0):
     """trucks: owned, also those broken down. working: with a driver. fuel, tonnes, ore: of the whole fleet.
+
+    down_h: hours that the working trucks stood broken, added up.
 
     Drivers, owning and shovels cost money for the whole shift. Tyres and repairs only while the trucks work.
     """
-    worked = working * shift.seconds / 3600
+    worked = working * shift.seconds / 3600 - down_h
     return Cost({
         "fuel": Money(fuel.low, fuel.middle, fuel.high) * prices.fuel_per_l,
         "drivers": exactly(working * shift.hours * prices.driver_per_h),

@@ -82,7 +82,7 @@ def test_going_back_to_the_same_shovel_is_the_same_as_fixed_trucks(mine, monkeyp
     trips, hauls, shift = mine
 
     class Home(Board):
-        def choose(self, truck, now, reach):
+        def choose(self, truck, now, reach, working=None):
             return (0 if truck < 5 else 1 if truck < 9 else 2), False
     monkeypatch.setattr(harp.fleet, "Board", Home)
     dispatched, joined = with_dispatch(shift, hauls, trips)

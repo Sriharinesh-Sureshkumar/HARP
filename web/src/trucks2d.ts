@@ -2,7 +2,7 @@
 
 import type L from "leaflet";
 
-import { closedOff, diggingAt, DUST_S, isClosed, stateAt, type FleetShow } from "./playback";
+import { closedOff, diggingAt, DUST_S, isClosed, shovelBroken, stateAt, type FleetShow } from "./playback";
 import { dumpDozerAt, draglineAt, GRADER_KMH, patrolAt, WATER_KMH } from "./sites";
 
 const DOT_PX = 6.5; // radius
@@ -90,7 +90,7 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
     const works = (site: { x: number; y: number }) => !closedOff(blast, site.x, site.y, clock.time);
     if (sites) {
       // Working machines: small squares. A shovel has a line for its arm.
-      const square = (x: number, y: number, metres: number, arm?: [number, number]) => {
+      const square = (x: number, y: number, metres: number, arm?: [number, number], colour = "#f7bd16") => {
         const at = map.latLngToContainerPoint([y, x]);
         const r = Math.max(4, metres * 2 ** map.getZoom());
         if (arm) {
@@ -103,7 +103,7 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
           pen.strokeStyle = "#1f2b33";
           pen.stroke();
         }
-        pen.fillStyle = "#f7bd16";
+        pen.fillStyle = colour;
         pen.strokeStyle = "#1f2b33";
         pen.lineWidth = 2;
         pen.fillRect(at.x - r, at.y - r, 2 * r, 2 * r);
@@ -144,7 +144,7 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
         const swing = stop ? diggingAt(stop, clock.time, playback.timing).swing : 0;
         const [from, to] = [site.pile, site.truck].map(([x, y]) => Math.atan2(y - site.y, x - site.x)) as [number, number];
         const angle = from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * swing;
-        square(site.x, site.y, 3.5, [Math.cos(angle), Math.sin(angle)]);
+        square(site.x, site.y, 3.5, [Math.cos(angle), Math.sin(angle)], shovelBroken(playback, site.place, clock.time) ? "#a8322a" : undefined);
       }
       for (const site of sites.drills.filter(works)) square(site.x, site.y, 3);
       for (const site of sites.dozers.filter(works)) {
@@ -174,6 +174,20 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
         pen.arc(x, y, r * 0.42, 0, 2 * Math.PI);
         pen.fillStyle = "#ffffff";
         pen.fill();
+      }
+      if (states[i]!.doing === "broken down") {
+        // A red cross, so that it does not depend on the colour alone.
+        const arm = r * 0.75;
+        for (const [ink, thick] of [["#ffffff", 5.5], ["#a8322a", 3]] as const) {
+          pen.beginPath();
+          pen.moveTo(x - arm, y - arm);
+          pen.lineTo(x + arm, y + arm);
+          pen.moveTo(x + arm, y - arm);
+          pen.lineTo(x - arm, y + arm);
+          pen.lineWidth = thick;
+          pen.strokeStyle = ink;
+          pen.stroke();
+        }
       }
       if (showNames || i === picked) {
         pen.lineWidth = 4;

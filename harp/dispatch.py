@@ -99,6 +99,11 @@ class Board:
         for haul, waste in zip(hauls, dispatch.waste):
             self.sent[waste] += haul.trucks * self.payload
 
+    def left(self, haul, truck):
+        """The truck goes to another shovel without a load from this one."""
+        self.coming[haul].pop(truck, None)
+        self.sent[self.dispatch.waste[haul]] -= self.payload
+
     def arrived(self, haul, truck, start, leave):
         self.coming[haul].pop(truck, None)
         self.here[haul].append((start, leave))
@@ -128,12 +133,15 @@ class Board:
         margin = self.dispatch.margin_loads * self.payload
         return True if behind > margin else False if behind < -margin else None
 
-    def choose(self, truck, now, reach):
-        """(haul to go to, True if the balance ruled some out). reach(haul): when the truck should get to that shovel."""
+    def choose(self, truck, now, reach, working=None):
+        """(haul to go to, True if the balance ruled some out). reach(haul): when the truck should get to that shovel.
+        working: the only hauls to choose from, when shovels are broken."""
         wanted = self.wanted()
+        if working is not None and wanted not in {self.dispatch.waste[haul] for haul in working}:
+            wanted = None  # every shovel that digs what is missing is broken
         best = None
         for haul, waste in enumerate(self.dispatch.waste):
-            if wanted is not None and waste != wanted:
+            if wanted is not None and waste != wanted or working is not None and haul not in working:
                 continue
             eta = reach(haul)
             free = self.free_at(haul, now, eta)

@@ -16,7 +16,7 @@ import { OpenMap } from "./OpenMap";
 import type { Mark } from "./profile";
 import { buildPlayback, Clock, colourOf, lookOf, type FleetShow, type Look, type Looks } from "./playback";
 import { planSites, type Leaves } from "./sites";
-import { ControlRoom, RockNotes } from "./ControlRoom";
+import { BreakNotes, ControlRoom, RockNotes } from "./ControlRoom";
 import { Player, TruckCard, TruckList, type Dropping } from "./Player";
 import type { GroundLook } from "./groundview";
 import { widthOf } from "./width";
@@ -446,7 +446,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
             setSelection(null);
             if (on) clock.pause();
           } : null} />}
-        {fleet && <div hidden={dropping !== null}><RockNotes show={fleet} /></div>}
+        {fleet && <div hidden={dropping !== null}><RockNotes show={fleet} /><BreakNotes show={fleet} /></div>}
         {fleet && fleet.picked >= 0 && !selection && <TruckCard show={fleet} onLook={changeLook} />}
         {in3D && editing && <p className="view-hint">To draw or change roads, switch back to the map.</p>}
         <Legend machines={!in3D && Boolean(fleet?.sites)} mine={mine} plan={shownPlan} fleet={shift && routes.map(({ colour }, i) => [shift.result.hauls[i]!.shovel, colour])} heights={!(in3D && realRoads)} />

@@ -128,6 +128,7 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   shifts?: number; // random shifts to play. 0: every trip takes its planned time
   seed?: number;
   show?: ShownShift; // which of them to describe in full
+  traffic?: boolean; // false: trucks pass each other freely
 }
 
 export type ShownShift = "typical" | "lowest" | "highest";
@@ -155,7 +156,14 @@ export interface HaulResult {
   shovel_busy_percent: number;
   shovel_wait_seconds: number;
   dump_wait_seconds: number;
-  other_numbers: { working: number; tonnes: number; shovel_busy_percent: number; waiting_percent: number }[];
+  behind_seconds?: number; // lost behind other trucks on the road, for each round trip
+}
+
+/** The same shift with other numbers of trucks at one shovel. */
+export interface OtherNumbers {
+  shovel: string;
+  shifts: number; // random shifts behind each row
+  rows: { working: number; tonnes: number; shovel_busy_percent: number; waiting_percent: number }[];
 }
 
 export interface DrivenRoute {
@@ -178,6 +186,8 @@ export interface FleetResult {
   visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave, go, ready, drive, tonnes
   random?: RandomShifts | null; // null when every trip takes its planned time
   moved_to?: Record<string, number>; // tonnes to each dump, on average over the random shifts
+  late?: Record<string, number[][]>; // drives held up by others: visit number -> [planned, real seconds since it set off]
+  tonnes_without_traffic?: number | null;
   blast?: BlastResult | null;
 }
 
@@ -186,7 +196,6 @@ export interface RandomShifts {
   shifts: number;
   seed: number;
   show: ShownShift;
-  table_shifts: number; // how many of them are behind each row of other_numbers
   tonnes: number[];
   mean: number;
   low: number;
@@ -241,6 +250,10 @@ export const getPlan = (settings: TripSettings, signal: AbortSignal) => send<Pla
 
 /** settings: a FleetSettings, already written as JSON. */
 export const getFleet = (settings: string, signal: AbortSignal) => send<FleetResult>("/api/fleet", settings, signal);
+
+/** question: what was sent to getFleet. */
+export const getOtherNumbers = (question: string, shovel: string, signal: AbortSignal) =>
+  send<OtherNumbers>("/api/fleet/numbers", { ...JSON.parse(question), shovel }, signal);
 
 export const checkMap = (map: MineMap, signal: AbortSignal) => send<Warnings>("/api/check", { map }, signal);
 

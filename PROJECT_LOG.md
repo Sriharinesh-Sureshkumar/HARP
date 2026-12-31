@@ -1678,3 +1678,64 @@ blast, the example map and a phone-sized screen.
 `npm run build`: succeeded.
 
 **Next:** traffic, with no overtaking and a safe gap.
+
+## 2026-12-31: Task 29, traffic with no overtaking and a safe gap
+
+**The rule:** a truck never overtakes, and keeps a gap to the truck ahead. At a junction the first to arrive goes first.
+
+**How big is the gap: options**
+- A fixed distance or a number of truck lengths. Simple, but no regulator's number could be read. The haul road
+  handbook of the US mine safety agency (MSHA) has a "Following Distance" section, but the file could not be opened.
+  A commercial site says 3 to 4 truck lengths, without a source.
+- The distance the truck needs to stop. **Used**, because HARP already has a cited formula for it (reaction time, brake
+  delay and braking) and it is the safer one: 116 m at 50 km/h on the flat. One place in a queue is added, so a truck
+  can stop even if the one ahead stops dead.
+
+**How it works**
+- Each route is cut into pieces of about 20 m (our choice). A truck leaves a point only when the truck ahead is a full
+  gap past the end of the next piece. Until then it stands at that point.
+- The gap uses the truck's planned speed, so it is never shorter than needed. A late truck never drives faster to catch up.
+- With a blast, a truck delayed by traffic must still be clear of the closed area.
+- Traffic is on by default. The website and `--no-traffic` can switch it off, to compare.
+- The map and 3D view show the delays, and a truck's card says "held up by another truck".
+
+**Measured (Bingham Canyon, 8 hours, average of 30 random shifts)**
+
+| Trucks at each shovel | Passing freely | With traffic | Change |
+|---|---|---|---|
+| 10 | 23,249 t | 23,081 t | -0.7% |
+| 20 | 35,336 t | 35,222 t | -0.3% |
+| 30 | 35,497 t | 35,480 t | -0.05% |
+
+- So traffic costs little here. With more trucks it costs less, not more: the shovels are the limit, and a truck held
+  up on the road would only have waited at the shovel.
+- With 10 trucks, a round trip loses 5 s (shovel east), 26 s (south low) and 16 s (south high) on average.
+- A blast at shovel east at 240 minutes: 21,360 t, against 23,081 t without it.
+
+**Problems and fixes**
+- The first version was wrong. A truck's times were known only after the truck ahead had finished a whole road, so it
+  could join the next road late and lose its place. Times are now worked out point by point.
+- Traffic is slower to compute. Playing the 30 shifts takes 2.9 s with 10 trucks at each shovel and 7.5 s with 30. A
+  whole answer took 3 to 6 s without a blast and 8 to 15 s with one. Single measurements on one computer.
+- To help, the tables of other truck numbers are worked out only when opened (`/api/fleet/numbers`), a changed "shift
+  shown" reuses the earlier shifts, and with a blast the check and the final shift are now one run.
+
+**Known limits**
+- A queue at a shovel or dump does not block the road for others.
+- Trucks going opposite ways never wait for each other, even on a narrow road.
+- Extra fuel for speeding up again is not counted. The lost time counts as idling.
+- The rule is ours and has not been checked against a real mine's traffic.
+
+**Checks:** gaps and delays match sums by hand. 80 random cases match a separate simulator, written for the test, that
+moves time in steps of 0.02 s. On Bingham Canyon nobody overtakes, the gap is never shorter than the stopping distance
+plus one queue place, and no truck drives faster than planned. In the browser: Bingham Canyon flat and 3D, traffic on
+and off, a blast on a phone-sized screen, and the example map.
+
+**Files:** added `harp/traffic.py`, `tests/test_traffic.py`. Changed `harp/fleet.py`, `harp/cli.py`, `api/main.py`,
+`README.md`, `tests/test_api.py`, `tests/test_blast.py`, and in `web/src`: `FleetPanel.tsx`, `api.ts`, `fleet.ts`,
+`fleet.test.ts`, `playback.ts`, `playback.test.ts`.
+
+**Commands and results:** `python -m pytest -q`: 777 passed, 1 expected failure (road 2). `npm test`: 173 passed.
+`npm run build`: succeeded.
+
+**Next:** rockfalls that close a road, with trucks taking another way or waiting.

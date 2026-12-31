@@ -15,7 +15,7 @@ from harp import checker
 from harp.blast import Blast
 from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
 from harp.fleet import (MOST_SHIFTS, TABLE_SHIFTS, Crusher, Shift, lucks, plan_hauls, run_many, summary, try_trucks, with_blast,
-                        with_crushers)
+                        with_crushers, without_traffic)
 from harp.fuel import fuel_used
 from harp.loader import load_bingham, load_map
 from harp.luck import NORMAL_SHIFTS
@@ -95,6 +95,7 @@ def build_parser():
     fleet.add_argument("--shifts", type=int, default=NORMAL_SHIFTS, metavar="NUMBER",
                        help=f"random shifts to play, up to {MOST_SHIFTS}. Normally {NORMAL_SHIFTS}. 0: every load and drive takes its planned time")
     fleet.add_argument("--seed", type=int, default=1, metavar="NUMBER", help="another number gives other random shifts. Normally 1")
+    fleet.add_argument("--no-traffic", action="store_true", help="let trucks pass each other freely, to see what traffic costs")
     fleet.add_argument("--blast", nargs=2, metavar=("PLACE", "MINUTE"),
                        help="a planned blast at a place, or at a spot such as 250,-40, some minutes into the shift")
     fleet.add_argument("--blast-clear", type=positive, default=Blast.clear_m, metavar="METRES",
@@ -224,6 +225,8 @@ def show_fleet(options):
     wanted = [(shovel, dump, whole(trucks, "The trucks")) for shovel, dump, trucks in options.haul]
     hauls = plan_hauls(loaded, empty, wanted, shift)
     shift = with_crushers(shift, network, hauls, limits)
+    if options.no_traffic:
+        hauls = without_traffic(hauls)
     chances = lucks(filled, options.shifts, options.seed)
     without = run_many(truck, hauls, filled, shift, chances)
     if options.blast:
@@ -246,6 +249,8 @@ def show_fleet(options):
         print(f"  {'Match factor':<21}{h.match_factor:.2f}. {h.balanced_trucks:.1f} trucks would give 1")
         print(f"  {'Shovel busy':<21}{h.shovel_busy_percent:.0f}%")
         print(f"  {'Average wait':<21}{h.shovel_wait_seconds / 60:.1f} min at the shovel, {h.dump_wait_seconds / 60:.1f} min at the dump")
+        if not options.no_traffic:
+            print(f"  {'Behind other trucks':<21}{h.behind_seconds / 60:.1f} min for each round trip")
         print(f"  {'Fuel':<21}{h.fuel.middle:,.0f} L ({h.fuel.low:,.0f} to {h.fuel.high:,.0f})")
         print("  Trucks   Tonnes, whole fleet   Shovel busy   Time waiting")
         for row in try_trucks(truck, hauls, filled, shift, i, chances):
@@ -269,7 +274,7 @@ def show_fleet(options):
         print(f"  Note: {note}")
     if shift.availability_percent == shift.utilisation_percent == 100:
         print("  Note: a best case. No breakdowns and no breaks, unless you set --availability and --utilisation.")
-    print(f"\nTrucks do not hold each other up on the road here. In a real mine they do.\n{WARNING}")
+    print(f"\n{'Trucks pass each other freely here.' if options.no_traffic else 'Trucks do not overtake, and keep a gap they can stop in.'}\n{WARNING}")
 
 
 def line(name, metres, seconds, fuel):

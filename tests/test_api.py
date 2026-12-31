@@ -100,7 +100,26 @@ def test_fleet_matches_the_harp_command(capsys):
     assert f"{data['tonnes']:,.0f} t in {data['trips']} trips" in printed
     assert f"{haul['match_factor']:.2f}. {haul['balanced_trucks']:.1f} trucks would give 1" in printed
     assert f"{data['fuel_litres']['middle']:,.0f} L" in printed
-    assert next(row for row in haul["other_numbers"] if row["working"] == 12)["tonnes"] == data["tonnes"]
+    assert "Trucks do not overtake" in printed
+    table = client.post("/api/fleet/numbers", json={**FLEET, "shovel": "shovel_east"}).json()
+    assert next(row for row in table["rows"] if row["working"] == 12)["tonnes"] == data["tonnes"]
+    assert "No trucks work at 'shovel_south_low'" in problems(
+        client.post("/api/fleet/numbers", json={**FLEET, "shovel": "shovel_south_low"}))
+
+
+def test_traffic_can_be_switched_off_and_late_drives_are_described():
+    request = {"hauls": [{"shovel": "shovel_east", "dump": "crusher", "trucks": 14}, {"shovel": "shovel_south_low", "dump": "crusher", "trucks": 14}],
+               "shifts": 2, "hours": 4}
+    data = client.post("/api/fleet", json=request).json()
+    free = client.post("/api/fleet", json={**request, "traffic": False}).json()
+    assert data["tonnes_without_traffic"] == free["random"]["mean"] and free["tonnes_without_traffic"] is None
+    assert free["late"] == {} and all(h["behind_seconds"] == 0 for h in free["hauls"])
+    assert data["late"] and any(h["behind_seconds"] > 0 for h in data["hauls"])
+    for number, line in data["late"].items():
+        visit = data["visits"][int(number)]
+        route = data["routes"][0 if visit[0] < 14 else 1]["loaded" if visit[1] else "empty"]
+        assert line[0] == [0, 0] and line[-1] == pytest.approx([route["points"][-1][4], visit[7]], abs=0.2)
+        assert all(a[0] <= b[0] and a[1] <= b[1] for a, b in zip(line, line[1:]))
 
 
 def test_fleet_sends_what_the_moving_trucks_need():

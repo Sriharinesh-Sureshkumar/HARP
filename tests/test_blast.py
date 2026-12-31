@@ -187,7 +187,7 @@ def test_other_truck_numbers_that_cannot_leave_in_time_are_left_out():
 
 def test_a_shift_without_a_blast_is_unchanged():
     haul = Haul("s", "d", 4, 300, 150)
-    assert simulate([haul], LOAD, 5000) == play([haul], LOAD, 5000, {}, {}, None, set())
+    assert simulate([haul], LOAD, 5000) == play([haul], LOAD, 5000, {}, {}, None, {})
     assert all(v.go == v.leave for v in simulate([haul], LOAD, 5000))
 
 

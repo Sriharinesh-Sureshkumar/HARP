@@ -6,10 +6,13 @@ Then open http://127.0.0.1:8000/docs to try it.
 Nothing a user sends is stored. A user's own map is sent with every request.
 """
 
+import hashlib
 import json
 import os
 import threading
+from collections import OrderedDict
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
 from typing import Literal
@@ -25,7 +28,8 @@ import harp
 from harp.blast import Blast
 from harp.checker import check
 from harp.compare import PlanError, compare, fill, find_place, prepare, quickest, usual_load
-from harp.fleet import MOST_HAULS, TABLE_SHIFTS, Shift, lucks, plan_hauls, run_many, summary, try_trucks, with_blast, with_crushers
+from harp.fleet import (MOST_HAULS, TABLE_SHIFTS, Shift, lucks, plan_hauls, run, summary, try_trucks, with_blast, with_crushers,
+                        without_traffic)
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
 from harp.luck import NORMAL_SHIFTS
@@ -122,6 +126,11 @@ class FleetRequest(DriveRequest):
     shifts: int = Field(NORMAL_SHIFTS, description="Random shifts to play. 0: every load and drive takes its planned time.")
     seed: int = Field(1, ge=0, le=1_000_000_000, description="Another number gives other random shifts.")
     show: Literal["typical", "lowest", "highest"] = Field("typical", description="Which of the random shifts to describe in full.")
+    traffic: bool = Field(True, description="Trucks do not overtake, and keep a safe gap. False: they pass each other freely.")
+
+
+class NumbersRequest(FleetRequest):
+    shovel: str = Field(description="Try other numbers of trucks here.")
 
 
 class CheckRequest(Limits):
@@ -255,9 +264,8 @@ def plan(request: PlanRequest):
     return Response(f'{{"loading": {json.dumps(describe_load(filled), allow_nan=False)}, {text[1:]}', media_type="application/json")
 
 
-@app.post("/api/fleet")
-def fleet(request: FleetRequest):
-    """Simulate a shift: trucks fixed to their shovels, with queues at shovels and dumps."""
+def fleet_plan(request):
+    """What a FleetRequest asks for: (truck, load, its Trips, its hauls, its shift, the same shift without the blast)."""
     network = BINGHAM if request.map is None else read_map(request.map)
     truck, filled = filled_truck(request)
     shift = Shift(request.hours, request.availability_percent, request.utilisation_percent, request.dump_spots)
@@ -266,24 +274,59 @@ def fleet(request: FleetRequest):
         trips = [bingham_trip(payload_for(load, filled), *drive_settings(request, load)) if request.map is None
                  else prepare(network, truck, *drive_settings(request, load)) for load in ("loaded", "empty")]
         hauls = plan_hauls(*trips, wanted, shift)
-        shift = with_crushers(shift, network, hauls, {place: (c.rate_t_per_h, c.hopper_t) for place, c in request.crushers.items()})
-        routes = [{"loaded": drive_points(trips[0], h.shovel, h.dump), "empty": drive_points(trips[1], h.dump, h.shovel)}
-                  for h in hauls]
-        without = shift
+        without = shift = with_crushers(shift, network, hauls,
+                                        {place: (c.rate_t_per_h, c.hopper_t) for place, c in request.crushers.items()})
         if request.blast:
             shift = with_blast(shift, Blast(**request.blast.model_dump()), hauls, trips)
+    return truck, filled, trips, hauls if request.traffic else without_traffic(hauls), shift, without
+
+
+@dataclass(frozen=True)
+class Played:
+    """What is kept of one random shift."""
+    tonnes: float
+    moved_to: dict
+
+
+played = OrderedDict()  # what was asked -> [Played]. So showing another shift, or adding a blast, need not play them all again
+MOST_PLAYED = 8
+remembering = threading.Lock()
+
+
+def play_all(request, truck, hauls, filled, shift, chances, **changes):
+    key = hashlib.sha256(request.model_copy(update={"show": "typical", **changes}).model_dump_json().encode()).digest()
+    results = played.get(key)
+    if results is None:
+        results = []
+        for luck in chances:
+            result = run(truck, hauls, filled, shift, luck)
+            moved_to = dict.fromkeys(result.dump_busy_percent, 0.0)
+            for h in result.hauls:
+                moved_to[h.haul.dump] += h.tonnes
+            results.append(Played(result.tonnes, moved_to))
+        with remembering:
+            played[key] = results
+            while len(played) > MOST_PLAYED:
+                played.popitem(last=False)
+    return results
+
+
+@app.post("/api/fleet")
+def fleet(request: FleetRequest):
+    """Simulate a shift: trucks fixed to their shovels, with queues at shovels and dumps and traffic on the roads."""
+    truck, filled, trips, hauls, shift, without = fleet_plan(request)
+    routes = [{"loaded": drive_points(trips[0], h.shovel, h.dump), "empty": drive_points(trips[1], h.dump, h.shovel)}
+              for h in hauls]
     chances = lucks(filled, request.shifts, request.seed)
-    results = run_many(truck, hauls, filled, shift, chances)
+    results = play_all(request, truck, hauls, filled, shift, chances)
     seen = summary(results)
-    result = results[getattr(seen, request.show)]
-    moved_to = {place: sum(h.tonnes for r in results for h in r.hauls if h.haul.dump == place) / len(results)
-                for place in result.dump_busy_percent}
+    result = run(truck, hauls, filled, shift, chances[getattr(seen, request.show)])
+    moved_to = {place: sum(r.moved_to[place] for r in results) / len(results) for place in result.dump_busy_percent}
     return {
         "loading": describe_load(filled), "worked_hours": round(shift.seconds / 3600, 3),
         "tonnes": round(result.tonnes, 1), "solid_m3": round(result.solid_m3, 1), "trips": result.trips,
         # Every random shift. The rest of this answer describes only one of them.
-        "random": {"shifts": request.shifts, "seed": request.seed, "show": request.show,
-                   "table_shifts": min(request.shifts, TABLE_SHIFTS), "tonnes": [round(r.tonnes, 1) for r in results],
+        "random": {"shifts": request.shifts, "seed": request.seed, "show": request.show, "tonnes": [round(r.tonnes, 1) for r in results],
                    "mean": round(seen.mean, 1), "low": round(seen.low, 1), "high": round(seen.high, 1)} if request.shifts else None,
         "moved_to": {place: round(tonnes, 1) for place, tonnes in moved_to.items()},  # an average over the random shifts
         "fuel_litres": describe_fuel(result.fuel),
@@ -294,7 +337,10 @@ def fleet(request: FleetRequest):
         "blast": request.blast and {
             **request.blast.model_dump(), "closes_seconds": shift.closure.closes, "opens_seconds": shift.closure.opens,
             "held_trucks": result.held_trucks, "held_seconds": round(result.held_seconds, 1),
-            "tonnes_without": round(summary(run_many(truck, hauls, filled, without, chances)).mean, 1)},  # on average
+            "tonnes_without": round(summary(play_all(request, truck, hauls, filled, without, chances, blast=None)).mean, 1)},  # on average
+        # On average, if trucks could pass each other. None: they can.
+        "tonnes_without_traffic": round(summary(play_all(request, truck, without_traffic(hauls), filled, shift, chances,
+                                                         traffic=False)).mean, 1) if request.traffic else None,
         "notes": result.notes,
         "hauls": [{
             "shovel": h.haul.shovel, "dump": h.haul.dump, "trucks": trucks, "working": h.haul.trucks,
@@ -303,18 +349,30 @@ def fleet(request: FleetRequest):
             "round_trip_seconds": round(h.round_trip_seconds, 1), "shovel_busy_percent": round(h.shovel_busy_percent, 1),
             "shovel_wait_seconds": round(h.shovel_wait_seconds, 1), "dump_wait_seconds": round(h.dump_wait_seconds, 1),
             "waiting_percent": round(h.waiting_percent, 1),
-            "other_numbers": [{"working": row.trucks, "tonnes": round(row.tonnes, 1),
-                               "shovel_busy_percent": round(row.shovel_busy_percent, 1),
-                               "waiting_percent": round(row.waiting_percent, 1)}
-                              for row in try_trucks(truck, hauls, filled, shift, i, chances)],
-        } for i, ((_, _, trucks), h) in enumerate(zip(wanted, result.hauls))],
+            "behind_seconds": round(h.behind_seconds, 1),
+        } for trucks, h in zip((h.trucks for h in request.hauls), result.hauls)],
         "note": "Prototype estimate. Not for real operating or safety decisions.",
         # Enough for the website to show where every truck is at any moment.
         "routes": routes,
         "visit_columns": ["truck", "at_shovel", "arrive", "start", "leave", "go", "ready", "drive", "tonnes"],
         "visits": [[v.truck, int(v.at_shovel), round(v.arrive, 2), round(v.start, 2), round(v.leave, 2), round(v.go, 2),
                     round(v.ready, 2), round(v.drive, 2), round(v.tonnes, 1)] for v in result.visits],
+        # For drives held up by other trucks: visit number -> [planned seconds, real seconds since it set off], ...
+        "late": {i: [[round(a, 1), round(b, 1)] for a, b in v.way.progress()] for i, v in enumerate(result.visits) if v.behind > 0.5},
     }
+
+
+@app.post("/api/fleet/numbers")
+def other_numbers(request: NumbersRequest):
+    """The same shift with other numbers of trucks at one shovel. Apart from /api/fleet, because it takes as long again."""
+    truck, filled, _, hauls, shift, _ = fleet_plan(request)
+    index = next((i for i, h in enumerate(hauls) if h.shovel == request.shovel), None)
+    if index is None:
+        raise PlanError(f"No trucks work at '{request.shovel}'.")
+    rows = try_trucks(truck, hauls, filled, shift, index, lucks(filled, request.shifts, request.seed))
+    return {"shovel": request.shovel, "shifts": min(request.shifts, TABLE_SHIFTS),
+            "rows": [{"working": row.trucks, "tonnes": round(row.tonnes, 1), "shovel_busy_percent": round(row.shovel_busy_percent, 1),
+                      "waiting_percent": round(row.waiting_percent, 1)} for row in rows]}
 
 
 def drive_points(trip, start, end):

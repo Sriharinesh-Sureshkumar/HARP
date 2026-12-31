@@ -15,6 +15,7 @@ export interface FleetText {
   utilisation: string;
   blast: BlastText;
   luck: LuckText;
+  traffic: boolean; // false: trucks pass each other freely
 }
 
 export interface LuckText {
@@ -47,7 +48,7 @@ export const dumps = (mine: MineMap) =>
 
 export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "", availability: "", utilisation: "",
   blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" },
-  luck: { on: true, shifts: "", seed: 1, show: "typical" } };
+  luck: { on: true, shifts: "", seed: 1, show: "typical" }, traffic: true };
 
 /** Where the blast is: a spot, a place, or else the first shovel. */
 export const blastPlace = (text: FleetText, mine: MineMap): string => {
@@ -76,7 +77,7 @@ export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
   return { dump: typed && dumps(mine).includes(typed.dump) ? typed.dump : normalDump(mine, shovel), trucks: typed?.trucks ?? TRUCKS };
 }
 
-type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show">;
+type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
 
 /** What to send, or a sentence that says what to correct. A shovel with 0 trucks is left out. */
 export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
@@ -111,6 +112,7 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
   const { luck } = text;
   if (luck.on && luck.shifts.trim() && !/^[1-9]\d*$/.test(luck.shifts.trim())) return "Random shifts must be a whole number above 0.";
   const part: FleetPart = { hauls, dump_spots, crushers, shifts: luck.on ? Number(luck.shifts.trim() || SHIFTS) : 0 };
+  if (!text.traffic) part.traffic = false;
   if (luck.on) Object.assign(part, { seed: luck.seed, show: luck.show });
   for (const [name, typed, what] of [
     ["hours", text.hours, "Shift length"],

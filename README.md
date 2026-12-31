@@ -93,8 +93,13 @@ fell in. The smallest, average and largest times come from Cat 785 trucks at a c
 much each bucket differs, are assumed. A random drive is never faster than the planned safe one. `--seed 2` gives other
 shifts and `--shifts 0` gives planned times only.
 
-It is simplified: trucks do not hold each other up on the road, and nothing breaks down in the middle of a
-shift. Real shifts differ more than the range shown.
+Trucks do not overtake. Each one keeps the distance it needs to stop, with the driver's reaction time, plus one place
+in a queue. At a junction the first truck to arrive goes first. `--no-traffic` lets trucks pass each other freely, to
+show what traffic costs.
+
+It is simplified: a queue at a shovel or dump does not block the road, trucks going opposite ways never wait for each
+other, speeding up again costs no extra fuel, and nothing breaks down in the middle of a shift. Real shifts differ more
+than the range shown.
 
 ## Use your own map
 

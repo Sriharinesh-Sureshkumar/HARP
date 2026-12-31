@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { getFleet, Problem, type FleetResult, type HaulResult, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
+import { getFleet, getOtherNumbers, Problem, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
 import { BLAST, blastPlace, dumps, haulOf, normalCrusher, readFleet, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
@@ -92,6 +92,22 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
           </Section>
         );
       })}
+      <Section title="Traffic"
+        info={<>
+          <p>Trucks do not overtake. Each one keeps the distance it needs to stop, with the driver's reaction time, plus one place in a queue. So it can stop even if the truck ahead stops dead.</p>
+          <p>At a junction the first truck to arrive goes first, and the other gives way.</p>
+          <p>Not counted yet: queues at a shovel or dump that block the road, trucks meeting on a narrow road, and the extra fuel for speeding up again.</p>
+        </>}>
+        <fieldset className="choices">
+          <legend>Trucks on the same road</legend>
+          {[true, false].map((on) => (
+            <label key={String(on)}>
+              <input type="radio" name="traffic" checked={text.traffic === on} onChange={() => onText({ ...text, traffic: on })} />
+              <span>{on ? "Keep a safe gap" : "Pass freely"}</span>
+            </label>
+          ))}
+        </fieldset>
+      </Section>
       <Section title="Differences between trips"
         assumed={[text.luck.on && "a Cat 777 varies as much as the bigger trucks that were measured"]}
         info={<>
@@ -176,6 +192,7 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
   onResult: (shift: { result: FleetResult; spots: Record<string, number> } | null) => void;
 }) {
   const [result, setResult] = useState<FleetResult | null>(null);
+  const [answered, setAnswered] = useState(""); // the question that the result answers
   const [refused, setRefused] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -199,6 +216,7 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
       getFleet(question, stop.signal)
         .then((found) => {
           setResult(found);
+          setAnswered(question);
           onResult({ result: found, spots: JSON.parse(question).dump_spots });
         })
         .catch((error: unknown) => {
@@ -231,15 +249,15 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
               <p>{result.worked_hours} h worked, with {result.loading.payload_t.toFixed(1)} t in each truck. Only loads dumped before the end count.</p>
               <p>Fuel uses typical diesel figures, not a test of this engine, so it is shown as a range.</p>
               {!result.random && <p>Real queues would be longer, because real trips differ.</p>}
-              <p>On a real road, trucks also hold each other up. HARP does not count that yet.</p>
             </Info></h2>
-            <Assumed things={["trucks never slow each other down", !result.random && "every load takes the same time"]} />
+            <Assumed things={[result.tonnes_without_traffic == null && "trucks pass each other freely", !result.random && "every load takes the same time"]} />
             <p className="time">{tonnes(result.random?.mean ?? result.tonnes)}</p>
             {result.random && <Spread random={result.random} />}
             {Object.keys(result.moved_to ?? {}).length > 1 && (
               <p>{Object.entries(result.moved_to!).map(([place, moved]) =>
                 `${tonnes(moved)} ${mine.places.find((p) => p.id === place)?.kind === "crusher" ? "of ore" : "of waste"} to ${placeName(place).toLowerCase()}`).join(", ")}</p>
             )}
+            {result.tonnes_without_traffic != null && <p>{trafficWords(result.tonnes_without_traffic - (result.random?.mean ?? result.tonnes))}</p>}
             {result.random && <p>The shift shown: {tonnes(result.tonnes)}</p>}
             <p>{Math.round(result.solid_m3).toLocaleString("en")} m³ of solid rock in {result.trips} trips</p>
             <p>
@@ -270,7 +288,7 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
               </dl>
             </div>
           ))}
-          {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} shifts={result.random?.table_shifts ?? 0} />)}
+          {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} question={answered} />)}
         </>
       )}
       {busy && <p className="busy">Simulating the shift…</p>}
@@ -296,32 +314,34 @@ function Spread({ random: { tonnes: all, mean, low, high } }: { random: RandomSh
   );
 }
 
-function HaulFacts({ haul, busy, shifts }: { haul: HaulResult; busy: number; shifts: number }) {
-  const rows = [
-    ["Trucks working", haul.working === haul.trucks ? `${haul.trucks}` : `${haul.working} of ${haul.trucks}`],
-    ["Moved", `${tonnes(haul.tonnes)} in ${haul.trips} trips`],
-    ["Match factor", haul.match_factor.toFixed(2)],
-    ["Trucks for a match factor of 1", haul.balanced_trucks.toFixed(1)],
-    ["Shovel busy", `${Math.round(haul.shovel_busy_percent)}%`],
-    [`Trucks tipping at the ${placeName(haul.dump).toLowerCase()}`, `${Math.round(busy)}%`],
-    ["Average wait at the shovel", duration(haul.shovel_wait_seconds)],
-    ["Average wait at the dump", duration(haul.dump_wait_seconds)],
-    ["Round trip without waiting", duration(haul.round_trip_seconds)],
-    ["Round trip distance", distance(haul.metres)],
-  ];
+const trafficWords = (lost: number) =>
+  Math.round(lost) > 0 ? `Trucks holding each other up on the road cost ${tonnes(lost)}` : "Trucks holding each other up on the road cost nothing";
+
+/** Worked out only when it is opened, because every row is several shifts. */
+function OtherTrucks({ haul, question }: { haul: HaulResult; question: string }) {
+  const [open, setOpen] = useState(false);
+  const [found, setFound] = useState<OtherNumbers | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || found) return;
+    setRefused(null);
+    const stop = new AbortController();
+    getOtherNumbers(question, haul.shovel, stop.signal).then(setFound).catch((error: unknown) => {
+      if (!stop.signal.aborted) setRefused(error instanceof Problem ? error.message : "The planning server did not answer. Close this and open it again.");
+    });
+    return () => stop.abort();
+  }, [open]);
   return (
-    <div className="load-facts">
-      <h2>{placeName(haul.shovel)} to {placeName(haul.dump).toLowerCase()} <Info about="the match factor">
-        Match factor compares trucks with what the shovel can load. Above 1, trucks queue. Below 1, the shovel waits.
-      </Info></h2>
-      <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-      <details>
-        <summary>Try other numbers of trucks</summary>
-        {shifts > 1 && <p>Averages of {shifts} random shifts, so they differ a little from the total above.</p>}
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Try other numbers of trucks</summary>
+      {refused && <p className="problem">{refused}</p>}
+      {!found && !refused && <p>Simulating other numbers of trucks…</p>}
+      {found && found.shifts > 1 && <p>Averages of {found.shifts} random shifts, so they differ a little from the total above.</p>}
+      {found && (
         <table>
           <thead><tr><th scope="col">Trucks</th><th scope="col">Whole fleet</th><th scope="col">Shovel busy</th><th scope="col">Time waiting</th></tr></thead>
           <tbody>
-            {haul.other_numbers.map((row) => (
+            {found.rows.map((row) => (
               <tr key={row.working} className={row.working === haul.working ? "now" : undefined}>
                 <th scope="row">{row.working}{row.working === haul.working && " (now)"}</th>
                 <td>{tonnes(row.tonnes)}</td>
@@ -331,7 +351,32 @@ function HaulFacts({ haul, busy, shifts }: { haul: HaulResult; busy: number; shi
             ))}
           </tbody>
         </table>
-      </details>
+      )}
+    </details>
+  );
+}
+
+function HaulFacts({ haul, busy, question }: { haul: HaulResult; busy: number; question: string }) {
+  const rows = [
+    ["Trucks working", haul.working === haul.trucks ? `${haul.trucks}` : `${haul.working} of ${haul.trucks}`],
+    ["Moved", `${tonnes(haul.tonnes)} in ${haul.trips} trips`],
+    ["Match factor", haul.match_factor.toFixed(2)],
+    ["Trucks for a match factor of 1", haul.balanced_trucks.toFixed(1)],
+    ["Shovel busy", `${Math.round(haul.shovel_busy_percent)}%`],
+    [`Trucks tipping at the ${placeName(haul.dump).toLowerCase()}`, `${Math.round(busy)}%`],
+    ["Average wait at the shovel", duration(haul.shovel_wait_seconds)],
+    ["Average wait at the dump", duration(haul.dump_wait_seconds)],
+    ["Held up, each round trip", duration(haul.behind_seconds ?? 0)],
+    ["Round trip without waiting", duration(haul.round_trip_seconds)],
+    ["Round trip distance", distance(haul.metres)],
+  ];
+  return (
+    <div className="load-facts">
+      <h2>{placeName(haul.shovel)} to {placeName(haul.dump).toLowerCase()} <Info about="the match factor">
+        Match factor compares trucks with what the shovel can load. Above 1, trucks queue. Below 1, the shovel waits.
+      </Info></h2>
+      <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+      <OtherTrucks key={question} haul={haul} question={question} />
     </div>
   );
 }

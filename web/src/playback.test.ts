@@ -167,3 +167,19 @@ describe("a shift where trips differ", () => {
     expect(hopperAt(hopper, 245)).toBeCloseTo(76 - 10 + 84);
   });
 });
+
+describe("traffic", () => {
+  // The first loaded drive (100 s) is held up: planned second 50 is reached only after 90 s, and it ends after 140 s.
+  const visits = [[0, 1, 0, 0, 50, 50, 10, 140, 80], [1, 1, 0, 50, 100, 100, 60, 100, 80], [0, 0, 190, 190, 220, 220, 200, 50, 80]];
+  const busy = buildPlayback({ ...result, visits, late: { 0: [[0, 0], [30, 30], [50, 90], [100, 140]] } } as unknown as FleetResult, mine, {});
+  const spot = (time: number) => stateAt(busy.trucks[0]!, time, busy.timing);
+  it("shows a held up truck where it really is, and says so", () => {
+    expect(spot(70)).toMatchObject({ doing: "driving loaded", kmh: 36 });
+    expect(spot(70).x).toBeCloseTo(200);
+    expect(spot(110).doing).toBe("held up by another truck");
+    expect(spot(110).x).toBeCloseTo(400); // half way from planned second 30 to 50
+    expect(spot(110).kmh).toBeCloseTo(12);
+    expect(spot(160)).toMatchObject({ doing: "driving loaded" });
+    expect(spot(160).x).toBeCloseTo(700);
+  });
+});

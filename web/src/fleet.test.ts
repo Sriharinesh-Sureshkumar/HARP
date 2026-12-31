@@ -68,3 +68,8 @@ it("sends a blast only when it is wanted: at the first shovel, a place or a pick
   expect(read({ place: SPOT, spot: [70, -8], minute: "90", clear: "300" })).toMatchObject({ blast: { x: 70, y: -8, minute: 90, clear_m: 300 } });
   expect(read({ minute: "soon" })).toMatch(/blast/);
 });
+
+it("asks for trucks that pass freely only when that was chosen", () => {
+  expect(readFleet(EMPTY, mine)).not.toHaveProperty("traffic");
+  expect(readFleet({ ...EMPTY, traffic: false }, mine)).toMatchObject({ traffic: false });
+});

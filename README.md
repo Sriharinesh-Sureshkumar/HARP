@@ -158,7 +158,7 @@ Cat 777G in use. If you have measured it, use `--fuel LITRES`. Every price can b
 their sources, are in `harp/data/cost.json`.
 
 It is simplified: a queue at a shovel or dump does not block the road, trucks going opposite ways never wait for each
-other, speeding up again costs no extra fuel, and nothing breaks down in the middle of a shift. Real shifts differ more
+other, speeding up again costs no extra fuel, and breakdowns are off unless you ask for them. Real shifts differ more
 than the range shown.
 
 ## Use your own map

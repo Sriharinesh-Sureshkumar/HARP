@@ -1,0 +1,16 @@
+# The planning server on Render's free plan. The steps are in docs/DEPLOY.md.
+services:
+  - type: web
+    name: harp-api
+    runtime: python # the version is in .python-version
+    plan: free # must be said: without it Render picks a paid one
+    region: singapore # cannot be changed later
+    buildCommand: pip install ".[api]" -c api/constraints.txt
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass # only after the tests on GitHub have passed
+    buildFilter: # changes to the website alone do not restart the server
+      paths: [api/**, harp/**, pyproject.toml, render.yaml, .python-version]
+    envVars:
+      - key: HARP_WEBSITES # the website's address. Other websites may not use the server from a browser
+        sync: false # typed in on Render

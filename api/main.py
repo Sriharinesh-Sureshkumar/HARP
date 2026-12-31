@@ -56,7 +56,8 @@ BINGHAM = load_bingham()
 TRUCK = load_truck()
 USUAL_PAYLOAD = fill(TRUCK, Loading())[1].payload_t
 FOLDER = os.environ.get("HARP_SAVED") or None  # where Bingham's road answers are kept
-WEBSITES = [site.strip() for site in os.environ.get("HARP_WEBSITES", "http://localhost:5173").split(",") if site.strip()]
+# A browser never sends the "/" at the end of an address, so one that was copied with it must still match.
+WEBSITES = [site.strip().rstrip("/") for site in os.environ.get("HARP_WEBSITES", "http://localhost:5173").split(",") if site.strip()]
 
 planning = threading.Lock()  # planning is heavy and remembers its work, so one at a time
 
@@ -281,8 +282,8 @@ def home():
 
 
 @app.get("/api/health")
-def health():
-    """Also used to wake the server up."""
+async def health():
+    """Also used to wake the server up. async, so it answers even when every worker thread waits for its turn to plan."""
     return {"ready": True, "version": harp.__version__}
 
 

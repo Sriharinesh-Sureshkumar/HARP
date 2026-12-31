@@ -2156,3 +2156,53 @@ Speed is part of the next task.
 metrics of 2005, in a copy at https://pdfcoffee.com/cat-performance-metrics-for-mobile-mining-equipment-version-11pdf-pdf-free.html
 
 **Next:** a trial deployment, with speed measured on the real server.
+
+## 2026-12-31: Task 36, part 1: hosting settings
+
+**What was done:** settings for Render (planning server) and Vercel (website), the steps in `docs/DEPLOY.md`, and a speed test
+for the real server. Nothing is online yet. The owner creates the accounts and deploys.
+
+**Choices, each changeable before deploying**
+
+| Setting | Choice | Why |
+|---|---|---|
+| Region of the server | Singapore | Nearest of Render's five to India. It cannot be changed later |
+| When the server is replaced | Only after the tests on GitHub pass, and only if its files changed | A broken push does not reach visitors |
+| Package versions | Fixed in `api/constraints.txt` | A new release of a package cannot break the server by itself |
+| Python and Node | 3.12 and 24, as tested | Render's own default is now 3.14, Vercel's is 26 |
+
+**Problems and fixes**
+- An address copied with a "/" at the end would have blocked the website. Both sides now drop it.
+- Forgetting the server's address on Vercel would have given a website that fails when opened. Now the build stops and says why.
+- The health check waited in the same line as heavy work. It no longer does.
+- The README still said nothing breaks down during a shift. Corrected.
+
+**Measured here, not on Render:** the server was built as Render will build it, then held to a tenth of one processor of this laptop, which is
+what Render's free plan gives. Render's processor may be slower or faster.
+
+| Question | Seconds |
+|---|---|
+| Starting | 8 |
+| First route | 9 |
+| First shift, no random differences | 30 |
+| Shift, 30 random | 51 |
+| Same shift again | 7 |
+| Shift with breakdowns | 157 |
+| 4 shifts asked at once | 3 answers after about 206, 1 told the server is busy |
+
+- Memory: 129 MB at most, of the 512 MB allowed.
+- With 4 shifts at once, 8 of 25 health checks took over 5 s. Render counts that as a failure and restarts a server that fails for 60 s.
+- The two long searches were not timed this way. The comparison takes 65 s here at full speed, so expect 10 minutes or more.
+
+**Conclusion:** the free server will be too slow for changed shifts as it is. The fixes come after measuring the real one.
+
+**Files:** new `render.yaml`, `.python-version`, `api/constraints.txt`, `web/vercel.json`, `docs/DEPLOY.md`, `tools/speed_test.py`. Changed
+`api/main.py`, `web/vite.config.ts`, `web/package.json`, `web/package-lock.json`, `web/src/api.ts`, `README.md`.
+
+**Commands and results:** `python -m pytest -q`: 855 passed, 1 expected failure (road 2). `npm test`: 198 passed.
+`npm run build`: succeeded.
+
+**Sources:** https://render.com/docs/blueprint-spec, https://render.com/docs/free, https://render.com/docs/health-checks,
+https://render.com/docs/outbound-bandwidth, https://vercel.com/docs/git, https://vercel.com/docs/monorepos
+
+**Next:** the owner deploys `build` as a trial, then the real speeds are measured.

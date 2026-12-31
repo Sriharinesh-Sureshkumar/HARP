@@ -341,7 +341,7 @@ export class Problem extends Error {
   }
 }
 
-const BASE: string = import.meta.env.VITE_API_URL ?? "";
+const BASE: string = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
 
 async function ask<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(BASE + path, init);

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { MineMap, Place } from "./api";
 import { EMPTY, normalCrusher, readFleet, SPOT } from "./fleet";
@@ -72,4 +72,23 @@ it("sends a blast only when it is wanted: at the first shovel, a place or a pick
 it("asks for trucks that pass freely only when that was chosen", () => {
   expect(readFleet(EMPTY, mine)).not.toHaveProperty("traffic");
   expect(readFleet({ ...EMPTY, traffic: false }, mine)).toMatchObject({ traffic: false });
+});
+
+describe("rockfalls", () => {
+  const road = { id: "r1", name: null, from: "a", to: "b", one_way: false, surface: "B", blocked: null, points: [[0, 0, 0], [9, 0, 0]] };
+  const rocky = { ...mine, roads: [road] } as MineMap;
+  const ask = (rocks: Partial<typeof EMPTY.rocks>, more = {}) => readFleet({ ...EMPTY, ...more, rocks: { ...EMPTY.rocks, ...rocks } }, rocky);
+  it("are off until asked for", () => {
+    expect(ask({})).not.toHaveProperty("rockfalls");
+    expect(ask({ random: true })).toMatchObject({ rockfalls: { number: 1, clear_min: 60, picked: [] } });
+  });
+  it("can be on a picked road, and are dropped when that road is gone", () => {
+    const picked = [{ road: "r1", minute: "" }, { road: "gone", minute: "5" }];
+    expect(ask({ picked, clear: "30" })).toMatchObject({ rockfalls: { number: 0, clear_min: 30, picked: [{ road: "r1", minute: 240 }] } });
+  });
+  it("explain what to correct", () => {
+    expect(ask({ random: true }, { blast: { ...EMPTY.blast, on: true } })).toMatch(/not both/);
+    expect(ask({ random: true, number: "1.5" })).toMatch(/whole number/);
+    expect(ask({ random: true, clear: "soon" })).toMatch(/must hold numbers/);
+  });
 });

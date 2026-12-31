@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { getFleet, getOtherNumbers, Problem, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
-import { BLAST, blastPlace, dumps, haulOf, normalCrusher, readFleet, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText } from "./fleet";
+import { BLAST, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText, type RocksText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
 import type { Leaves } from "./sites";
@@ -142,6 +142,7 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
       </Section>
       <BlastBoxes mine={mine} blast={text.blast} place={blastPlace(text, mine)} picking={picking} onPicking={onPicking}
         onBlast={(change) => onText({ ...text, blast: { ...text.blast, ...change } })} box={box} />
+      <RockBoxes rocks={text.rocks} onRocks={(change) => onText({ ...text, rocks: { ...text.rocks, ...change } })} box={box} />
     </div>
   );
 }
@@ -182,6 +183,42 @@ function BlastBoxes({ mine, blast, place, picking, onPicking, onBlast, box }: {
           {box("Open after (min)", blast.after, String(BLAST.after), (after) => onBlast({ after }))}
         </div>
       </>}
+    </Section>
+  );
+}
+
+function RockBoxes({ rocks, onRocks, box }: {
+  rocks: RocksText; onRocks: (change: Partial<RocksText>) => void;
+  box: (label: string, value: string, normal: string, onChange: (value: string) => void) => ReactNode;
+}) {
+  const on = rocks.random || rocks.picked.length > 0;
+  return (
+    <Section title="Rockfalls"
+      assumed={[rocks.random && "how often and where rock falls", on && !rocks.clear.trim() && "how long clearing takes"]}
+      info={<>
+        <p>A "what if" tool. It does not predict where or when rock really falls.</p>
+        <p>Rock closes the whole road until a dozer has cleared it. At each junction a truck takes another way or waits, whichever is quicker. If no other way exists, it waits.</p>
+        <p>A truck already on the road stops at a safe distance and waits, because turning a loaded truck round on a haul road is risky. HARP never lets rock hit a truck.</p>
+        <p>Random rock falls only on roads the trucks use. On Bingham Canyon it is 10 times likelier below steep ground, from USGS heights. On other maps, longer roads are likelier.</p>
+      </>}>
+      <label className="tick">
+        <input type="checkbox" checked={rocks.random} onChange={(event) => onRocks({ random: event.target.checked })} />
+        Random rockfalls in each shift
+      </label>
+      <p>To choose the road yourself, click it on the map, then “Drop rock here”.</p>
+      {rocks.picked.map(({ road, minute }, i) => (
+        <div key={i} className="pair fallen">
+          {box(`Rock on ${road} after (min)`, minute, String(ROCKS.minute),
+            (typed) => onRocks({ picked: rocks.picked.map((fall, n) => (n === i ? { road, minute: typed } : fall)) }))}
+          <button className="quiet-button" onClick={() => onRocks({ picked: rocks.picked.filter((_, n) => n !== i) })}>Remove rock on {road}</button>
+        </div>
+      ))}
+      {on && (
+        <div className="pair shift">
+          {rocks.random && box("Rockfalls a shift", rocks.number, String(ROCKS.number), (number) => onRocks({ number }))}
+          {box("Cleared after (min)", rocks.clear, String(ROCKS.clear), (clear) => onRocks({ clear }))}
+        </div>
+      )}
     </Section>
   );
 }
@@ -250,7 +287,7 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
               <p>Fuel uses typical diesel figures, not a test of this engine, so it is shown as a range.</p>
               {!result.random && <p>Real queues would be longer, because real trips differ.</p>}
             </Info></h2>
-            <Assumed things={[result.tonnes_without_traffic == null && "trucks pass each other freely", !result.random && "every load takes the same time"]} />
+            <Assumed things={[result.tonnes_without_traffic == null && !result.rockfalls && "trucks pass each other freely", !result.random && "every load takes the same time"]} />
             <p className="time">{tonnes(result.random?.mean ?? result.tonnes)}</p>
             {result.random && <Spread random={result.random} />}
             {Object.keys(result.moved_to ?? {}).length > 1 && (
@@ -274,6 +311,22 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
                 <div><dt>Lost to it</dt><dd>{tonnes(result.blast.tonnes_without - (result.random?.mean ?? result.tonnes))}</dd></div>
                 <div><dt>Trucks that waited</dt><dd>{result.blast.held_trucks}</dd></div>
                 <div><dt>Their waiting, added up</dt><dd>{(result.blast.held_seconds / 3600).toFixed(1)} h</dd></div>
+              </dl>
+            </div>
+          )}
+          {result.rockfalls && (
+            <div className="load-facts">
+              <h2>Rockfalls</h2>
+              <dl>
+                <div><dt>Moved without them</dt><dd>{tonnes(result.rockfalls.tonnes_without)}</dd></div>
+                <div><dt>Lost to them</dt><dd>{tonnes(result.rockfalls.tonnes_without - (result.random?.mean ?? result.tonnes))}</dd></div>
+              </dl>
+              <h3>In the shift shown</h3>
+              <dl>
+                {result.rockfalls.falls.map((fall, i) => <div key={i}><dt>Rock on road {fall.road}</dt><dd>after {Math.round(fall.minute)} min</dd></div>)}
+                <div><dt>Drives by another way</dt><dd>{result.rockfalls.rerouted}</dd></div>
+                <div><dt>Trucks that waited</dt><dd>{result.rockfalls.waited_trucks}</dd></div>
+                <div><dt>Their waiting, added up</dt><dd>{(result.rockfalls.waited_seconds / 3600).toFixed(1)} h</dd></div>
               </dl>
             </div>
           )}

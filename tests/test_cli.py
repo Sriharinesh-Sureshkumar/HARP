@@ -122,3 +122,13 @@ def test_fleet_with_a_blast(capsys):
     assert spot.replace("0,0", "shovel 1") == out.replace("0,0", "shovel 1")
     code, _, err = run(capsys, "fleet", "--haul", "shovel 1", "crusher", 4, "--blast", "shovel 1", 240, *SMALL)
     assert code and "nowhere safe to wait" in err
+
+
+def test_fleet_with_rockfalls(capsys):
+    ask = ("fleet", "--haul", "shovel_east", "crusher", 6, "--shifts", 2)
+    _, out, _ = run(capsys, *ask, "--rockfall", "r108", 240, "--rockfall-clear", 90)
+    assert "Rock on road r108, 240 min into the shift, cleared after 90 min" in out and "trucks waited" in out
+    _, out, _ = run(capsys, *ask, "--rockfalls", 2)
+    assert out.count("Rock on road") == 2 and "are assumed" in out
+    code, _, err = run(capsys, *ask, "--rockfall", "nowhere", 240)
+    assert code and "no road called 'nowhere'" in err

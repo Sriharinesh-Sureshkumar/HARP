@@ -1739,3 +1739,70 @@ and off, a blast on a phone-sized screen, and the example map.
 `npm run build`: succeeded.
 
 **Next:** rockfalls that close a road, with trucks taking another way or waiting.
+
+## 2026-12-31: Task 30, rockfalls that close a road
+
+**Task:** let rock close a road during a shift, and have trucks go round it or wait. A "what if" tool. It does not
+predict real rockfalls. No AI is used: finding the quickest open road has an exact answer.
+
+**Options and choices (owner's picks)**
+
+| Question | Options | Choice and reason |
+|---|---|---|
+| What does a truck do? | A: always wait. B: compare waiting with the fastest other way, and take the quicker | B. It is what a planner is for |
+| A truck already on the closed road? | A: stop at a safe distance and wait. B: turn round | A. Turning a loaded truck round on a haul road is risky |
+| When does rock fall? | A: random ones off by default, with a switch, and any road can be clicked. B: always on | A. The normal answer stays free of invented events |
+| How often and how long? | One per shift and 60 minutes to clear | Both assumed, changeable and marked in red |
+
+**How it works**
+- A truck decides at the shovel, the dump and every junction. It knows only the roads closed at that moment.
+- Rock never hits a truck. A truck too close to stop counts as already past.
+- Random rock falls only on roads the trucks use. On Bingham Canyon it is 10 times likelier below steep ground: where
+  the ground within 50 m of the road climbs at 35 degrees or more over 15 m. Heights are from USGS. The 10 times, the
+  50 m, the 15 m and the 35 degrees are assumed. By this rule 28.5 of 90.8 km of road are below steep ground. On other
+  maps, longer roads are likelier.
+- Rock lies at least 50 m from a junction (our choice).
+- The map shows the closed road in red. The 3D view shows a rock pile, a sign and a dozer. These are only drawings.
+
+**Measured (Bingham Canyon, 10 trucks at each shovel, 8 hours, average of 30 random shifts)**
+
+| Rockfalls | Moved | Change |
+|---|---|---|
+| None | 23,081 t | |
+| One random | 22,243 t (8 in 10: 21,695 to 22,974) | -3.6% |
+| Two random | 21,624 t | -6.3% |
+| Five random | 19,577 t | -15.2% |
+| Road r65 at 240 min. It has another way | 22,976 t | -0.5% |
+| Road r108 at 240 min. It has no other way | 21,256 t | -7.9% |
+
+- So a road with no other way costs far more than one with a way round. This holds only for these assumed closures.
+
+**Problems and fixes**
+- Answers with several rockfalls were slow: 22 to 42 s through the API. Every set of closed roads was searched again.
+  Now a search leaves out only the closed roads that are in the way, so one answer serves many cases. The tonnes stayed
+  the same. The API now takes 11 to 17 s with rockfalls. Single measurements on one computer, which varied a lot.
+- A tall red post in 3D could not be seen from far away. A sign that keeps its size replaced it.
+
+**Known limits**
+- A shift can have a blast or rockfalls, not both. A truck going another way cannot yet be kept clear of a blast.
+- Rock closes the whole road, in both directions, until it is all cleared.
+- A truck waiting at a junction holds up the trucks behind it, even those going elsewhere.
+- What traffic costs is not worked out when rockfalls are on, because it is too slow.
+- Answers with rockfalls are still slow, and may be slower on a free server.
+- None of this has been checked against a real mine.
+
+**Checks:** detours match a fresh search without the closed roads in 25 random cases. No truck passes a closed road's
+rock. A late, one-minute rockfall changes nothing. In the browser: Bingham Canyon flat and 3D, a random rockfall, two
+chosen roads (with and without another way), and the settings on a phone-sized screen. The example map was tried in the
+terminal only.
+
+**Files:** added `harp/rockfall.py`, `harp/data/rockfall.json`, `harp/data/rockfall_steep.json`, `tools/build_steep.py`,
+`tests/test_rockfall.py`, `web/src/rocks3d.ts`. Changed `harp/fleet.py`, `harp/search.py`, `harp/traffic.py`,
+`harp/cli.py`, `api/main.py`, `README.md`, `tests/test_api.py`, `tests/test_cli.py`, and in `web/src`: `App.tsx`,
+`FleetPanel.tsx`, `MineView3D.tsx`, `Player.tsx`, `api.ts`, `fleet.ts`, `fleet.test.ts`, `playback.ts`,
+`playback.test.ts`, `styles.css`, `trucks2d.ts`.
+
+**Commands and results:** `python -m pytest -q`: 794 passed, 1 expected failure (road 2). `npm test`: 179 passed.
+`npm run build`: succeeded.
+
+**Next:** dispatch, comparing fixed trucks with sending each truck where it waits least.

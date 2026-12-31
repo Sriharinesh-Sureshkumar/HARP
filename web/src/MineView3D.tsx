@@ -17,6 +17,7 @@ import { liftTowardsEye } from "./lift";
 import { waitingCount } from "./MineMapView";
 import type { FleetShow } from "./playback";
 import { addBlast } from "./blast3d";
+import { addRocks } from "./rocks3d";
 import { addMachines } from "./machines3d";
 import { addTrucks, type Trucks3D } from "./trucks3d";
 import { BERM, ruleWidth, TRUCK_WIDTH_M, widthOf } from "./width";
@@ -262,6 +263,7 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
   const trucks = useRef<Trucks3D | null>(null);
   const machines = useRef<ReturnType<typeof addMachines> | null>(null);
   const blast = useRef<ReturnType<typeof addBlast> | null>(null);
+  const rocks = useRef<ReturnType<typeof addRocks> | null>(null);
   const move = useRef(() => {});
   move.current = () => {
     const [now, made] = [show.current, trucks.current];
@@ -269,6 +271,7 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
     made.update(now.clock.time, stretch);
     machines.current?.update(now.clock.time, stretch);
     blast.current?.update(now.clock.time, stretch);
+    rocks.current?.update(now.clock.time, stretch);
     stage.follow(now.picked >= 0 ? made.spot(now.picked) : null);
     stage.draw();
   };
@@ -294,6 +297,16 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
       stage.draw();
     };
   }, [stage, fleet?.sites, fleet?.playback]);
+  useEffect(() => {
+    if (!stage || !fleet?.playback.rockfalls.length) return;
+    const made = (rocks.current = addRocks(stage.world.parent!, fleet.playback, centre, stage.lift.trucks));
+    move.current();
+    return () => {
+      made.remove();
+      rocks.current = null;
+      stage.draw();
+    };
+  }, [stage, fleet?.playback]);
   useEffect(() => {
     const at = fleet?.playback.blast;
     if (!stage || !at) return;

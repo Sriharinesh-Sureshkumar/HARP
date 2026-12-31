@@ -19,6 +19,7 @@ from harp.fleet import (MOST_SHIFTS, TABLE_SHIFTS, Crusher, Shift, lucks, plan_h
 from harp.fuel import fuel_used
 from harp.loader import load_bingham, load_map
 from harp.luck import NORMAL_SHIFTS
+from harp.rockfall import NORMAL_CLEAR_MIN, Rockfall, with_rockfalls
 from harp.loading import FILL, Loading, LoadingError, count
 from harp.network import MapError
 from harp.truck import load_truck
@@ -104,6 +105,12 @@ def build_parser():
                        help=f"close the area this long before the blast. Normally {Blast.close_before_min} (assumed)")
     fleet.add_argument("--blast-after", type=positive, default=Blast.reopen_after_min, metavar="MINUTES",
                        help=f"open it again this long after the blast. Normally {Blast.reopen_after_min} (assumed)")
+    fleet.add_argument("--rockfall", nargs=2, action="append", default=[], metavar=("ROAD", "MINUTE"),
+                       help="rock falls on this road, some minutes into the shift. Trucks take another way or wait")
+    fleet.add_argument("--rockfalls", type=int, default=0, metavar="NUMBER",
+                       help="random rockfalls in each shift, on the roads the trucks use. Normally none. Not a prediction")
+    fleet.add_argument("--rockfall-clear", type=positive, default=NORMAL_CLEAR_MIN, metavar="MINUTES",
+                       help=f"how long a road stays closed. Normally {NORMAL_CLEAR_MIN} (assumed)")
     fleet.add_argument("--crusher", nargs=3, action="append", default=[], metavar=("PLACE", "T_PER_HOUR", "HOPPER_T"),
                        help=f"a crusher's limit and the tonnes its hopper holds. "
                             f"Normally the map's own limit or {Crusher.rate_t_per_h:g}, and {Crusher.hopper_t:g}")
@@ -231,7 +238,11 @@ def show_fleet(options):
     without = run_many(truck, hauls, filled, shift, chances)
     if options.blast:
         shift = with_blast(shift, planned_blast(options, network), hauls, (loaded, empty))
-    results = run_many(truck, hauls, filled, shift, chances) if options.blast else without
+    if options.rockfall or options.rockfalls:
+        shift = with_rockfalls(shift, hauls, (loaded, empty), [Rockfall(road, number(minute, "The rockfall time"), options.rockfall_clear)
+                                                               for road, minute in options.rockfall],
+                               options.rockfalls, options.rockfall_clear, options.seed)
+    results = run_many(truck, hauls, filled, shift, chances) if options.blast or shift.rocks else without
     seen = summary(results)
     result = results[seen.typical]
 
@@ -270,6 +281,12 @@ def show_fleet(options):
               f"{options.blast_before + options.blast_after:g} min, {options.blast_clear:g} m around it\n"
               f"    {result.held_trucks} trucks waited for it, {result.held_seconds / 3600:.1f} truck-hours in all. "
               f"Without it: {summary(without).mean:,.0f} t{' on average' if options.shifts else ''}")
+    if rocks := result.rocks:
+        for fall in rocks.falls:
+            print(f"  Rock on road {fall.road}, {fall.minute:.0f} min into the shift, cleared after {fall.clear_min:g} min")
+        print(f"    {rocks.rerouted} drives took another way. {rocks.waited_trucks} trucks waited, {rocks.waited_seconds / 3600:.1f} truck-hours "
+              f"in all.\n    Without rockfalls: {summary(without).mean:,.0f} t{' on average' if options.shifts else ''}. "
+              "How often rock falls and the clearing time are assumed")
     for note in result.notes:
         print(f"  Note: {note}")
     if shift.availability_percent == shift.utilisation_percent == 100:

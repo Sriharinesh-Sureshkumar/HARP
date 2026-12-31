@@ -337,3 +337,24 @@ def test_files_that_cannot_be_opened_are_explained(files, message):
 def test_an_opened_spreadsheet_has_the_same_size_limit():
     rows = "\n".join(f"r,{i},0,0" for i in range(api.main.MAX_POINTS + 1))
     assert "points" in problems(open_files(csv_file("road,x,y,height\n" + rows)), 413)
+
+
+def test_rockfalls_close_roads_and_the_answer_says_what_they_cost():
+    request = {"hauls": [{"shovel": "shovel_south_low", "dump": "crusher", "trucks": 6}], "shifts": 2}
+    plain = client.post("/api/fleet", json=request).json()
+    assert plain["rockfalls"] is None and plain["detours"] == [] and plain["blocks"] == {}
+    rocks = {"picked": [{"road": "r108", "minute": 60}, {"road": "r64", "minute": 250}], "clear_min": 90}
+    data = client.post("/api/fleet", json={**request, "rockfalls": rocks}).json()
+    found = data["rockfalls"]
+    assert [(f["road"], f["closes_seconds"], f["opens_seconds"]) for f in found["falls"]] == [("r108", 3600, 9000), ("r64", 15000, 20400)]
+    assert found["tonnes_without"] == plain["random"]["mean"] > data["random"]["mean"]
+    assert found["rerouted"] and found["waited_trucks"] and data["tonnes_without_traffic"] is None
+    for number, which in data["by_detour"].items():
+        visit, route = data["visits"][int(number)], data["detours"][which]
+        usual = data["routes"][0]["loaded" if visit[1] else "empty"]
+        assert route["points"][0][:2] == usual["points"][0][:2] and route["points"][-1][:2] == usual["points"][-1][:2]
+        assert route["roads"] != usual["roads"]
+    assert all(a < b for waits in data["blocks"].values() for a, b in waits)
+    both = {**request, "rockfalls": rocks, "blast": {"x": 0, "y": 0, "minute": 240}}
+    assert "not both" in problems(client.post("/api/fleet", json=both))
+    assert "at most 5" in problems(client.post("/api/fleet", json={**request, "rockfalls": {"number": 9}}))

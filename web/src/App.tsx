@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import { checkMap, getMapWhenAwake, getPlan, Problem, type FleetResult, type Load, type MineMap, type OpenedMap, type Plan, type RouteResult, type TripSettings, type Warnings } from "./api";
 import { beginEditing, emptyMap, moveJunction, plainMap, setCorners, type Draft, type Editing } from "./edit";
-import { EMPTY, shovels, SPOT, type FleetText } from "./fleet";
+import { EMPTY, ROCKS, shovels, SPOT, type FleetText } from "./fleet";
 import { FleetForm, FleetResults } from "./FleetPanel";
 import { compareRoutes, distance, duration, firstTrip, HEIGHT_COLOURS, heightRange, placeName, readableNames, readLimit, roadFacts } from "./format";
 import { readLoading, type LoadingText } from "./loading";
@@ -414,6 +414,10 @@ function Planner({ original, opened, onOpen, onBingham }: {
         <Legend machines={!in3D && Boolean(fleet?.sites)} mine={mine} plan={shownPlan} fleet={shift && routes.map(({ colour }, i) => [shift.result.hauls[i]!.shovel, colour])} heights={!(in3D && realRoads)} />
         {selection && !editing && (
           <Details selection={selection} mine={mine} closed={closed} onToggleRoad={toggleRoad}
+            onRock={several && fleetText.rocks.picked.length < ROCKS.most ? (road) => {
+              setFleetText({ ...fleetText, rocks: { ...fleetText.rocks, picked: [...fleetText.rocks.picked, { road, minute: "" }] } });
+              setSelection(null);
+            } : null}
             onStart={showTrip(setStart)} onEnd={showTrip(setEnd)} onDismiss={() => setSelection(null)} />
         )}
       </div>
@@ -509,8 +513,9 @@ function CloseRoad({ mine, closed, onClose }: { mine: MineMap; closed: string[];
   );
 }
 
-function Details({ selection, mine, closed, onToggleRoad, onStart, onEnd, onDismiss }: {
+function Details({ selection, mine, closed, onToggleRoad, onRock, onStart, onEnd, onDismiss }: {
   selection: NonNullable<Selection>; mine: MineMap; closed: string[]; onToggleRoad: (id: string) => void;
+  onRock: ((id: string) => void) | null; // rock falls on it during the shift
   onStart: (id: string) => void; onEnd: (id: string) => void; onDismiss: () => void;
 }) {
   const road = selection.kind === "road" ? mine.roads.find((r) => r.id === selection.id) : undefined;
@@ -527,7 +532,10 @@ function Details({ selection, mine, closed, onToggleRoad, onStart, onEnd, onDism
           {road.blocked ? (
             <p>Trucks cannot use this road: {road.blocked}.</p>
           ) : (
-            <button className="main-button" onClick={() => onToggleRoad(road.id)}>{isClosed ? "Open road" : "Close road"}</button>
+            <>
+              <button className="main-button" onClick={() => onToggleRoad(road.id)}>{isClosed ? "Open road" : "Close road"}</button>
+              {onRock && !isClosed && <button className="main-button" onClick={() => onRock(road.id)}>Drop rock here</button>}
+            </>
           )}
         </>
       )}

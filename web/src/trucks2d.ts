@@ -2,7 +2,7 @@
 
 import type L from "leaflet";
 
-import { closedOff, diggingAt, DUST_S, stateAt, type FleetShow } from "./playback";
+import { closedOff, diggingAt, DUST_S, isClosed, stateAt, type FleetShow } from "./playback";
 import { dumpDozerAt, draglineAt, GRADER_KMH, patrolAt, WATER_KMH } from "./sites";
 
 const DOT_PX = 6.5; // radius
@@ -65,6 +65,27 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
       pen.arc(at.x, at.y, dust ? Math.max(12, 45 * far) * (1 - Math.exp(-since / 12)) + 4 : 6, 0, 2 * Math.PI);
       pen.fillStyle = dust ? `rgb(150 128 98 / ${0.85 * (1 - since / DUST_S)})` : "#a8322a";
       pen.fill();
+    }
+    for (const fall of playback.rockfalls.filter((one) => isClosed(one, clock.time))) {
+      pen.beginPath();
+      for (const [x, y] of fall.line) {
+        const at = map.latLngToContainerPoint([y!, x!]);
+        pen.lineTo(at.x, at.y);
+      }
+      pen.lineWidth = 7;
+      pen.strokeStyle = "#a8322a";
+      pen.stroke();
+      const at = map.latLngToContainerPoint([fall.y, fall.x]);
+      // A pile of three stones.
+      for (const [dx, dy, r] of [[-6, 3, 6], [6, 3, 6], [0, -5, 7]] as const) {
+        pen.beginPath();
+        pen.arc(at.x + dx, at.y + dy, r, 0, 2 * Math.PI);
+        pen.fillStyle = "#7b6d5a";
+        pen.fill();
+        pen.lineWidth = 2;
+        pen.strokeStyle = "#fff";
+        pen.stroke();
+      }
     }
     const works = (site: { x: number; y: number }) => !closedOff(blast, site.x, site.y, clock.time);
     if (sites) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { type BlastPlan, clockText, hopperAt, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
+import { type BlastPlan, type FallenRock, clockText, hopperAt, isClosed, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
 import { placeName } from "./format";
 import { Assumed, Info } from "./Info";
 
@@ -49,6 +49,7 @@ export function Player({ show, onShowNames, machines, onMachines, dragline, onDr
   }, [playback, clock]);
 
   const { blast } = playback;
+  const shut = playback.rockfalls.filter((fall) => isClosed(fall, clock.time));
   return (
     <div ref={bar} className="player" role="group" aria-label="Shift playback">
       <button className="main-button" onClick={() => (clock.playing ? clock.pause() : clock.play())}>{clock.playing ? "Pause" : "Play"}</button>
@@ -91,6 +92,7 @@ export function Player({ show, onShowNames, machines, onMachines, dragline, onDr
           : <p>Bingham Canyon's real plant is at Copperton. Ore reaches it on a conveyor, through a tunnel about 3 miles long. The plant is drawn beside the crusher here so that you can see the steps.</p>}
       </Info>
       {blast && <span className={clock.time > blast.closes && clock.time < blast.opens ? "blast-note closed" : "blast-note"} role="status">{blastWords(blast, clock.time)}</span>}
+      {shut.length > 0 && <span className="blast-note closed" role="status">{rockWords(shut, clock.time)}</span>}
       <Assumed things={["trucks keep right", "the space between queued trucks"]} />
       {machines && <span className="assumed">Only for show: drills, dozers, grader, water truck, waste dump crew{dragline && ", dragline"} and the processing plant.</span>}
     </div>
@@ -105,6 +107,10 @@ export function blastWords({ closes, at, opens }: BlastPlan, time: number): stri
   if (time < opens) return `Blasted. Area opens in ${minutes(opens)}`;
   return "Blast area open again";
 }
+
+/** Which roads are blocked now. */
+export const rockWords = (shut: FallenRock[], time: number): string =>
+  shut.map(({ road, opens }) => `Rock on road ${road}. Opens in ${Math.max(1, Math.ceil((opens - time) / 60))} min`).join(". ");
 
 /** The truck being followed: what it is doing now, and its name and colour. */
 export function TruckCard({ show, onLook }: { show: FleetShow; onLook: (truck: string, look: Look) => void }) {

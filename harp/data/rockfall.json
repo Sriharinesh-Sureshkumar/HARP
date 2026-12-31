@@ -1,0 +1,6 @@
+{
+  "note": "The normal values for pretend rockfalls. All are assumed, because no measured rate was found for this mine. Not a prediction.",
+  "number": {"value": 1, "note": "Assumed: random rockfalls in each shift, on the roads the trucks use."},
+  "clear_min": {"value": 60, "note": "Assumed: minutes until a dozer has cleared the road and it opens again."},
+  "steep_times": {"value": 10, "note": "Assumed: a spot below steep ground is this many times likelier than another spot."}
+}

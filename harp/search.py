@@ -83,6 +83,7 @@ class Trip:
         self.starts, self.ends = {}, {}  # leg -> junction at each end
         self.entries = {}  # junction -> legs that arrive there
         self.answers = {}  # (junction, junction) -> (fastest route, its fuel), filled by compare.py
+        self.ways_round = {}  # answers for closed roads, filled by rockfall.py
         self._corners, self._roads = {}, {}
         self._saved = SavedAnswers(folder, truck, load, driving, network.traction) if folder else None
         for road in network.roads.values():
@@ -126,8 +127,11 @@ class Trip:
             legs.append(leg)
         return self.route(legs[::-1])
 
-    def fastest(self, start, end, step_kmh=SPEED_STEP_KMH, guess="roads"):
-        """The truck starts from rest and stops at the end. 'guess' is one of GUESSES."""
+    def fastest(self, start, end, step_kmh=SPEED_STEP_KMH, guess="roads", avoid=frozenset(), after=None):
+        """The truck starts from rest and stops at the end. 'guess' is one of GUESSES.
+
+        avoid: ids of roads to leave out. after: the leg the truck came by, which it may not turn back into.
+        """
         if guess not in GUESSES:
             raise ValueError(f"guess must be one of {GUESSES}")
         if start == end:
@@ -135,7 +139,7 @@ class Trip:
         # A state is (last leg, leg to drive now, speed at its start). The last leg is
         # needed for the corner between them, and to forbid turning back.
         best, came_from, queue, count, tried = {}, {}, [], 0, 0
-        to_go = self.time_to_go(end, guess)  # junction -> least seconds from there to the end
+        to_go = self.time_to_go(end, guess, avoid)  # junction -> least seconds from there to the end
 
         def reach(state, seconds, before):
             nonlocal count
@@ -153,7 +157,8 @@ class Trip:
                     heapq.heappush(queue, (seconds + left, count, seconds, state))
 
         for leg, _ in self.exits.get(start, []):
-            reach((None, leg, 0.0), 0.0, None)
+            if leg.road not in avoid and not (after and leg.road == after.road and leg.forward != after.forward):
+                reach((after, leg, 0.0), 0.0, None)
         while queue:
             _, _, seconds, state = heapq.heappop(queue)
             last, leg, speed = state
@@ -169,6 +174,8 @@ class Trip:
             for following, _ in self.exits.get(junction, []):
                 if following.road == leg.road and following.forward != leg.forward:
                     continue  # no U-turns in the road
+                if following.road in avoid:
+                    continue
                 for exit_kmh, time in self.ways_to_drive(last, leg, following, speed, step_kmh):
                     reach((leg, following, exit_kmh), seconds + time, state)
             if junction == end:
@@ -177,7 +184,7 @@ class Trip:
                         reach((leg, None, 0.0), seconds + time, state)
         raise NoRoute(self.why_no_route(start, end))
 
-    def time_to_go(self, end, guess):
+    def time_to_go(self, end, guess, avoid=frozenset()):
         """A function giving a time from a junction to the end that is never too high."""
         if guess == "none":
             return lambda junction: 0.0
@@ -193,6 +200,8 @@ class Trip:
             if seconds > best[junction]:
                 continue
             for leg in self.entries.get(junction, []):
+                if leg.road in avoid:
+                    continue
                 total = seconds + self.least_seconds[leg]
                 if total < best.get(self.starts[leg], math.inf):
                     best[self.starts[leg]] = total

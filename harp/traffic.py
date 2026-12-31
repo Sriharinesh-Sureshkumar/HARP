@@ -121,12 +121,13 @@ def together(a, b):
 class Passing:
     """When one truck left each point of one stretch: its free drive, plus how late it was by then."""
 
-    def __init__(self, stretch, start, slow):
+    def __init__(self, stretch, start, slow, holds=None):
         self.stretch, self.start, self.slow = stretch, start, slow
         self.known = 0  # at this many points, it is worked out when the truck drives on
-        self.todo = [(stretch.inner, len(stretch.metres) - 1)]  # from point, to point. The nearest part is last
-        if stretch.inner:
-            self.todo.append((0, stretch.inner - 1))
+        self.holds = holds or {}  # point -> [(from, to)]: it may not leave the point in between, because of rock ahead
+        self.blocks = []  # (from, to) of the waits for rock
+        cuts = sorted({0, stretch.inner, len(stretch.metres), *self.holds, *(i + 1 for i in self.holds)})
+        self.todo = [(a, b - 1) for a, b in zip(cuts, cuts[1:])][::-1]  # from point, to point. The nearest part is last
         self.points, self.late = [], []  # from point number points[k] on, it is late[k] seconds late
 
     def at(self, i):
@@ -158,6 +159,16 @@ class Passing:
         self.points.append(i)
         self.late.append(late)
 
+    def hold(self, i, late):
+        """Wait at point i until the rock ahead is cleared. Returns how late it is then."""
+        for start, end in sorted(self.holds.get(i, ())):
+            time = self.at(i)
+            if start <= time < end:
+                late += end - time
+                self.delay(i, late)
+                self.blocks.append((time, end))
+        return late
+
 
 @dataclass
 class Drive:
@@ -169,6 +180,8 @@ class Drive:
     passed: list = field(default_factory=list)  # a Passing for each stretch so far
     waiting: list = field(default_factory=list)  # drives that must know more about this one first
     ahead: tuple = (None, 0)  # the drive ahead on the stretch it is on, and that drive's stretch number
+    plan: object = None  # with rockfalls: the Plan it follows now. It may change at a junction
+    waits: list = field(default_factory=list)  # (from, to) of waits at junctions for a closed road
 
     @property
     def end(self):
@@ -190,9 +203,9 @@ class Drive:
     def progress(self):
         """[(planned seconds, real seconds since it set off)]: straight lines between them follow it to 0.5 s."""
         points, base = [(0.0, 0.0)], 0.0
-        for one in self.passed:
-            points += [(base + s, one.at(i) - self.go) for i, s in enumerate(one.stretch.seconds)]
-            base += one.stretch.seconds[-1]
+        for one, stretch in zip(self.passed, self.way):  # the same roads, but another way can change the planned seconds
+            points += [(base + s, one.at(i) - self.go) for i, s in enumerate(stretch.seconds)]
+            base += stretch.seconds[-1]
         return simpler(points)
 
 
@@ -213,7 +226,8 @@ def simpler(points, error=0.5):
 class Traffic:
     """Every stretch of road, and who drove onto it last."""
 
-    def __init__(self):
+    def __init__(self, free=False, rocks=None):
+        self.free, self.rocks = free, rocks  # free: trucks pass each other
         self.last = {}  # road -> (the last Drive on it, which stretch of its way that is)
         self.stuck = set()  # trucks whose times are not known yet
 
@@ -222,8 +236,8 @@ class Traffic:
         truck whose times became known up to there: usually only this one."""
         number = len(drive.passed)
         stretch = drive.way[number]
-        drive.ahead = self.last.get(stretch.road, (None, 0))
-        drive.passed.append(Passing(stretch, time, drive.slow))
+        drive.ahead = (None, 0) if self.free else self.last.get(stretch.road, (None, 0))
+        drive.passed.append(Passing(stretch, time, drive.slow, self.rocks.holds(stretch) if self.rocks else None))
         self.last[stretch.road] = drive, number
         finished, todo = [], [drive]
         while todo:
@@ -248,9 +262,11 @@ class Traffic:
         """Work out this stretch as far as the drive ahead is known. True: all of it."""
         mine, (ahead, number) = drive.passed[-1], drive.ahead
         stretch = mine.stretch
-        if not ahead:
-            mine.known, mine.todo = len(stretch.metres), []
         late = mine.late[-1] if mine.late else 0.0
+        if not ahead:
+            for i in sorted(mine.holds):
+                late = mine.hold(i, late)
+            mine.known, mine.todo = len(stretch.metres), []
         near = ahead.passed[number] if ahead else None
         while mine.todo:
             first, last = mine.todo.pop()
@@ -260,6 +276,8 @@ class Traffic:
                 wait = (near.start - mine.start + (near.late[-1] if near.late else 0.0)
                         + near.slow * stretch.headway(near.stretch) + slower * stretch.seconds[last if slower > 0 else first])
                 if wait <= late:
+                    if mine.holds:
+                        late = mine.hold(first, late)
                     mine.known = last + 1
                     continue
                 if first < last:
@@ -285,6 +303,8 @@ class Traffic:
                     continue
                 late = wait
                 mine.delay(first, late)
+            if mine.holds:
+                late = mine.hold(first, late)
             mine.known = last + 1
         return mine.done
 

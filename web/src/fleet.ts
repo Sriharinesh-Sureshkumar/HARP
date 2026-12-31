@@ -2,6 +2,7 @@
 
 import blastData from "../../harp/data/blast.json";
 import crusherData from "../../harp/data/crusher.json";
+import rockfallData from "../../harp/data/rockfall.json";
 import variationData from "../../harp/data/variation.json";
 import type { FleetSettings, MineMap, ShownShift } from "./api";
 import { placeName } from "./format";
@@ -14,9 +15,19 @@ export interface FleetText {
   availability: string;
   utilisation: string;
   blast: BlastText;
+  rocks: RocksText;
   luck: LuckText;
   traffic: boolean; // false: trucks pass each other freely
 }
+
+export interface RocksText {
+  random: boolean;
+  number: string;
+  clear: string;
+  picked: { road: string; minute: string }[]; // on roads the user chose
+}
+
+export const ROCKS = { number: rockfallData.number.value, clear: rockfallData.clear_min.value, minute: 240, most: 5 };
 
 export interface LuckText {
   on: boolean; // trips differ
@@ -48,6 +59,7 @@ export const dumps = (mine: MineMap) =>
 
 export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "", availability: "", utilisation: "",
   blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" },
+  rocks: { random: false, number: "", clear: "", picked: [] },
   luck: { on: true, shifts: "", seed: 1, show: "typical" }, traffic: true };
 
 /** Where the blast is: a spot, a place, or else the first shovel. */
@@ -77,7 +89,7 @@ export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
   return { dump: typed && dumps(mine).includes(typed.dump) ? typed.dump : normalDump(mine, shovel), trucks: typed?.trucks ?? TRUCKS };
 }
 
-type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
+type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
 
 /** What to send, or a sentence that says what to correct. A shovel with 0 trucks is left out. */
 export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
@@ -135,6 +147,17 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
     };
     if (!Object.values(wanted).every(Number.isFinite)) return "The blast's boxes must hold numbers.";
     part.blast = wanted;
+  }
+  const { rocks } = text;
+  const picked = rocks.picked.filter(({ road }) => mine.roads.some((r) => r.id === road && !r.blocked));
+  if (rocks.random || picked.length) {
+    if (blast.on) return "Choose a blast or rockfalls, not both in one shift. Switch one of them off.";
+    const number = rocks.random ? Number(rocks.number.trim() || ROCKS.number) : 0;
+    if (!Number.isInteger(number) || number < 0) return "Random rockfalls must be a whole number.";
+    const wanted = { number, clear_min: Number(rocks.clear.trim() || ROCKS.clear),
+      picked: picked.map(({ road, minute }) => ({ road, minute: Number(minute.trim() || ROCKS.minute) })) };
+    if (![wanted.clear_min, ...wanted.picked.map((fall) => fall.minute)].every(Number.isFinite)) return "The rockfall boxes must hold numbers.";
+    part.rockfalls = wanted;
   }
   return part;
 }

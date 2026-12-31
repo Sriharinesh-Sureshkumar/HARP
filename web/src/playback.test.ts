@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FleetResult, MineMap } from "./api";
-import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, hopperAt, laneOf, letter, lookOf, queues, stateAt } from "./playback";
+import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, hopperAt, isClosed, laneOf, letter, lookOf, queues, stateAt } from "./playback";
 import { ruleWidth } from "./width";
 
 // A straight road 1,000 m east. Loaded trucks take 100 s and empty trucks 50 s.
@@ -181,5 +181,32 @@ describe("traffic", () => {
     expect(spot(110).kmh).toBeCloseTo(12);
     expect(spot(160)).toMatchObject({ doing: "driving loaded" });
     expect(spot(160).x).toBeCloseTo(700);
+  });
+});
+
+describe("rockfalls", () => {
+  // The first loaded drive waits for rock from 70 to 130 s. The first empty one goes by another way, 100 m north.
+  const around = { roads: [{ id: "r", forward: false }], points: [[1000, 0, 100, 0, 0, 72], [500, 100, 50, 500, 25, 72], [0, 0, 0, 1000, 50, 72]] };
+  const visits = [[0, 1, 0, 0, 50, 50, 10, 160, 80], [0, 0, 210, 210, 240, 300, 220, 50, 80], [0, 1, 350, 350, 400, 400, 360, 100, 80]];
+  const rocky = buildPlayback({
+    ...result, visits, hauls: [{ shovel: "s", dump: "d", working: 1 }], late: { 0: [[0, 0], [20, 20], [20, 80], [100, 160]] },
+    detours: [around], by_detour: { 1: 0 }, blocks: { 0: [[70, 130]], 1: [[240, 300]] },
+    rockfalls: { falls: [{ road: "r", minute: 1, closes_seconds: 60, opens_seconds: 130, x: 500, y: 0, height: 50 }] },
+  } as unknown as FleetResult, mine, {});
+  const spot = (time: number) => stateAt(rocky.trucks[0]!, time, rocky.timing);
+  it("stops before the rock and says why", () => {
+    expect(spot(60).doing).toBe("driving loaded");
+    expect(spot(100)).toMatchObject({ doing: "waiting for a blocked road", kmh: 0 });
+    expect(spot(100).x).toBeCloseTo(200);
+    expect(spot(170).x).toBeCloseTo(600);
+  });
+  it("waits at its stop, then drives the other way", () => {
+    expect(spot(280)).toMatchObject({ doing: "waiting for a blocked road", kmh: 0 });
+    expect(spot(325).y).toBeCloseTo(100);
+    expect(spot(325).doing).toBe("driving empty");
+  });
+  it("knows when the road is closed and which way it runs", () => {
+    expect(rocky.rockfalls[0]).toMatchObject({ east: 1, north: 0 });
+    expect([59, 60, 129, 130].map((time) => isClosed(rocky.rockfalls[0]!, time))).toEqual([false, true, true, false]);
   });
 });

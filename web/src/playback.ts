@@ -61,6 +61,8 @@ interface Visit {
   late: number[][] | null; // when other trucks hold that drive up: [planned seconds, real seconds since it set off]
   spot: number; // which of the stop's spots it uses
   go: number; // when it drives off. Later than "leave" while it waits for a blast
+  lane: Lane; // the way it drives next
+  blocks: number[][]; // [from, to] of its waits for rock
   parked: number; // metres along its next road where it waits until then
   stop: Stop;
   order: number; // its place in the stop's lists
@@ -83,7 +85,22 @@ export interface Playback {
   hoppers: Map<string, Hopper>; // by crusher
   hauls: { shovel: string; dump: string }[];
   blast: BlastPlan | null;
+  rockfalls: FallenRock[];
 }
+
+export interface FallenRock {
+  road: string;
+  x: number;
+  y: number;
+  height: number;
+  east: number; // along the road. Its length is 1
+  north: number;
+  closes: number; // seconds
+  opens: number;
+  line: number[][]; // the closed road
+}
+
+export const isClosed = (fall: { closes: number; opens: number }, time: number) => time >= fall.closes && time < fall.opens;
 
 export interface BlastPlan {
   x: number;
@@ -105,7 +122,7 @@ export interface Timing {
   payload: number; // tonnes, on average
 }
 
-export type Doing = "waiting to load" | "getting in place to load" | "loading" | "driving loaded" | "waiting to dump" | "getting in place to dump" | "dumping" | "driving empty" | "waiting for the blast" | "held up by another truck";
+export type Doing = "waiting to load" | "getting in place to load" | "loading" | "driving loaded" | "waiting to dump" | "getting in place to dump" | "dumping" | "driving empty" | "waiting for the blast" | "waiting for a blocked road" | "held up by another truck";
 
 export interface State {
   x: number;
@@ -194,6 +211,7 @@ export function drivenAt(lane: Lane, seconds: number): { metres: number; kmh: nu
 
 export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<string, number>): Playback {
   const lanes = result.routes.map((route) => ({ loaded: laneOf(route.loaded, mine), empty: laneOf(route.empty, mine) }));
+  const detours = (result.detours ?? []).map((route) => laneOf(route, mine));
   const stops = new Map<string, Stop>();
   const trucks: Truck[] = [];
   // Letters follow the shovels on the map, so A stays A when another shovel gets no trucks.
@@ -213,13 +231,14 @@ export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<
     if (!stop) stops.set(place, (stop = { arrive: [], start: [], ready: [], leave: [], trucks: [], spots: atShovel ? 1 : spots[place] ?? 1 }));
     const [arrive, start, leave] = [row[ARRIVE]!, row[START]!, row[LEAVE]!];
     const ready = row[READY] ?? start + (atShovel ? toLoad : toDump);
-    const planned = (atShovel ? truck.loaded : truck.empty).seconds.at(-1);
+    const lane = detours[result.by_detour?.[number] ?? -1] ?? (atShovel ? truck.loaded : truck.empty);
+    const planned = lane.seconds.at(-1);
     const slow = row[DRIVE] && planned ? row[DRIVE]! / planned : 1;
     const spotsHere = busyUntil.get(stop) ?? Array<number>(stop.spots).fill(-Infinity);
     busyUntil.set(stop, spotsHere);
     const spot = spotsHere.reduce((best, until, n) => (until < spotsHere[best]! ? n : best), 0); // the one that is free first
     spotsHere[spot] = leave;
-    truck.visits.push({ atShovel, arrive, start, ready, leave, go: row[GO] ?? leave, tonnes: row[TONNES] ?? payload, slow, late: result.late?.[number] ?? null, spot, parked: 0, stop, order: stop.arrive.length });
+    truck.visits.push({ atShovel, arrive, start, ready, leave, go: row[GO] ?? leave, tonnes: row[TONNES] ?? payload, slow, late: result.late?.[number] ?? null, spot, lane, blocks: result.blocks?.[number] ?? [], parked: 0, stop, order: stop.arrive.length });
     stop.arrive.push(arrive);
     stop.start.push(start);
     stop.ready.push(ready);
@@ -242,19 +261,30 @@ export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<
   const { blast: planned } = result;
   const blast = planned
     ? { x: planned.x, y: planned.y, clear: planned.clear_m, closes: planned.closes_seconds, at: planned.minute * 60, opens: planned.opens_seconds } : null;
-  if (blast) parkForBlast(trucks, blast);
-  return { blast, trucks, seconds: result.worked_hours * 3600, timing: { passes, payload }, stops, hoppers, hauls: result.hauls };
+  const rockfalls = (result.rockfalls?.falls ?? []).map((fall): FallenRock => {
+    const line = mine.roads.find((road) => road.id === fall.road)?.points ?? [];
+    let [east, north, least] = [1, 0, Infinity];
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1]!, line[i]!];
+      const away = Math.hypot((a[0]! + b[0]!) / 2 - fall.x, (a[1]! + b[1]!) / 2 - fall.y);
+      const long = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!);
+      if (long && away < least) [east, north, least] = [(b[0]! - a[0]!) / long, (b[1]! - a[1]!) / long, away];
+    }
+    return { road: fall.road, x: fall.x, y: fall.y, height: fall.height, east, north, closes: fall.closes_seconds, opens: fall.opens_seconds, line };
+  });
+  if (blast || rockfalls.length) parkBeside(trucks, blast);
+  return { blast, rockfalls, trucks, seconds: result.worked_hours * 3600, timing: { passes, payload }, stops, hoppers, hauls: result.hauls };
 }
 
 const PARKED_CLEAR_M = 10;
 
-/** Trucks waiting for a blast stand in a line at the start of their next road. The first one is the furthest along. */
-function parkForBlast(trucks: Truck[], blast: BlastPlan): void {
+/** Trucks waiting for a blast or a blocked road stand in a line at the start of their next road. The first one is the furthest along. */
+function parkBeside(trucks: Truck[], blast: BlastPlan | null): void {
   const lines = new Map<Lane, Visit[]>();
   for (const truck of trucks)
     for (const visit of truck.visits) {
       if (visit.go <= visit.leave) continue;
-      const lane = visit.atShovel ? truck.loaded : truck.empty;
+      const { lane } = visit;
       lines.set(lane, [...(lines.get(lane) ?? []), visit]);
     }
   for (const [lane, line] of lines) {
@@ -262,7 +292,7 @@ function parkForBlast(trucks: Truck[], blast: BlastPlan): void {
     let room = 0;
     while (room < most) {
       const [x, y] = spotAt(lane, room + 1);
-      if (Math.hypot(x - blast.x, y - blast.y) < blast.clear + PARKED_CLEAR_M) break;
+      if (blast && Math.hypot(x - blast.x, y - blast.y) < blast.clear + PARKED_CLEAR_M) break;
       room++;
     }
     const gap = Math.min(QUEUE_GAP_M, room / line.length); // squeezed together when the road is short
@@ -311,13 +341,14 @@ export function stateAt(truck: Truck, time: number, timing: Timing): State {
   const { atShovel, stop, tonnes } = visit;
 
   if (time >= visit.leave) {
-    const lane = atShovel ? truck.loaded : truck.empty;
+    const { lane } = visit;
+    const rock = visit.blocks.some(([from, to]) => time >= from! && time < to!);
     const waits = visit.go > visit.leave;
     const { planned, rate, blocked } = progress(visit, time - (time < visit.go ? visit.leave : visit.go));
     const { metres, kmh: plannedKmh } = drivenAt(lane, planned);
     const kmh = plannedKmh * rate;
     if (waits && (time < visit.go ? metres >= visit.parked : metres <= visit.parked)) {
-      const doing = time < visit.go ? "waiting for the blast" : atShovel ? "driving loaded" : "driving empty";
+      const doing = time < visit.go ? (visit.blocks.length ? "waiting for a blocked road" : "waiting for the blast") : atShovel ? "driving loaded" : "driving empty";
       return { ...placed(lane, visit.parked), kmh: 0, fill: atShovel ? 1 : 0, tip: 0, doing, trips, tonnes };
     }
     // Stop behind the trucks that are already waiting at the other end.
@@ -330,10 +361,10 @@ export function stateAt(truck: Truck, time: number, timing: Timing): State {
     }
     const held = metres > free;
     return { ...placed(lane, Math.min(metres, free)), kmh: held ? 0 : kmh, fill: atShovel ? 1 : 0, tip: 0,
-      doing: blocked ? "held up by another truck" : atShovel ? "driving loaded" : "driving empty", trips, tonnes };
+      doing: rock ? "waiting for a blocked road" : blocked ? "held up by another truck" : atShovel ? "driving loaded" : "driving empty", trips, tonnes };
   }
 
-  const inbound = atShovel ? truck.empty : truck.loaded;
+  const inbound = visits[index - 1]?.lane ?? (atShovel ? truck.empty : truck.loaded);
   const full = atShovel ? 0 : 1;
   if (time < visit.start) {
     const place = visit.order - countUpTo(stop.start, time) + 1;
@@ -345,7 +376,7 @@ export function stateAt(truck: Truck, time: number, timing: Timing): State {
   const [inPlace, work] = [visit.ready - visit.start, visit.leave - visit.ready];
   const since = time - visit.start;
   const here = placed(inbound, Math.max(0, inbound.length - rollingUp(stop, time)));
-  const away = placed(atShovel ? truck.loaded : truck.empty, 0);
+  const away = placed(visit.lane, 0);
   const turn = inPlace ? clamp(since / inPlace) : 1;
   const [from, to] = [Math.atan2(here.north, here.east), Math.atan2(away.north, away.east)];
   const angle = from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * turn;

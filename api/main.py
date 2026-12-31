@@ -33,6 +33,7 @@ from harp.fleet import (MOST_HAULS, TABLE_SHIFTS, Shift, lucks, plan_hauls, run,
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
 from harp.luck import NORMAL_SHIFTS
+from harp.rockfall import MOST_ROCKFALLS, NORMAL_CLEAR_MIN, Rockfall, spot, with_rockfalls
 from harp.network import MapError
 from harp.truck import load_truck
 
@@ -114,6 +115,20 @@ class BlastRequest(Limits):
     reopen_after_min: float = Field(Blast.reopen_after_min, allow_inf_nan=False)
 
 
+class PickedRockfall(Limits):
+    """Rock on a road, in every random shift."""
+    road: str
+    minute: float = Field(allow_inf_nan=False, description="Minutes from the start of the shift.")
+    at: float = Field(0.5, allow_inf_nan=False, description="Share of the road's length, from its start.")
+
+
+class RockfallsRequest(Limits):
+    """Pretend rockfalls. The normal values are assumed: harp/data/rockfall.json."""
+    picked: list[PickedRockfall] = Field(default_factory=list, max_length=MOST_ROCKFALLS)
+    number: int = Field(0, description="Random rockfalls in each shift, on the roads the trucks use.")
+    clear_min: float = Field(NORMAL_CLEAR_MIN, allow_inf_nan=False, description="Minutes until a road is cleared.")
+
+
 class FleetRequest(DriveRequest):
     """A shift. The limits are in harp/fleet.py."""
     hauls: list[HaulRequest] = Field(min_length=1, max_length=MOST_HAULS)
@@ -123,6 +138,7 @@ class FleetRequest(DriveRequest):
     dump_spots: dict[str, int] = Field(default_factory=dict, max_length=MOST_HAULS, description="Trucks that can dump at once. Normally 1.")
     crushers: dict[str, CrusherRequest] = Field(default_factory=dict, max_length=MOST_HAULS, description="Limits of the crushers in use.")
     blast: BlastRequest | None = None
+    rockfalls: RockfallsRequest | None = None
     shifts: int = Field(NORMAL_SHIFTS, description="Random shifts to play. 0: every load and drive takes its planned time.")
     seed: int = Field(1, ge=0, le=1_000_000_000, description="Another number gives other random shifts.")
     show: Literal["typical", "lowest", "highest"] = Field("typical", description="Which of the random shifts to describe in full.")
@@ -265,7 +281,7 @@ def plan(request: PlanRequest):
 
 
 def fleet_plan(request):
-    """What a FleetRequest asks for: (truck, load, its Trips, its hauls, its shift, the same shift without the blast)."""
+    """What a FleetRequest asks for: (truck, load, its Trips, its hauls, its shift, the same shift without a blast or rockfalls)."""
     network = BINGHAM if request.map is None else read_map(request.map)
     truck, filled = filled_truck(request)
     shift = Shift(request.hours, request.availability_percent, request.utilisation_percent, request.dump_spots)
@@ -278,6 +294,11 @@ def fleet_plan(request):
                                         {place: (c.rate_t_per_h, c.hopper_t) for place, c in request.crushers.items()})
         if request.blast:
             shift = with_blast(shift, Blast(**request.blast.model_dump()), hauls, trips)
+        if rocks := request.rockfalls:
+            shift = with_rockfalls(shift, hauls, trips, [Rockfall(r.road, r.minute, rocks.clear_min, r.at) for r in rocks.picked],
+                                   rocks.number, rocks.clear_min, request.seed)
+            if shift.rocks:
+                shift.rocks.detours.guard = one_at_a_time
     return truck, filled, trips, hauls if request.traffic else without_traffic(hauls), shift, without
 
 
@@ -321,6 +342,10 @@ def fleet(request: FleetRequest):
     results = play_all(request, truck, hauls, filled, shift, chances)
     seen = summary(results)
     result = run(truck, hauls, filled, shift, chances[getattr(seen, request.show)])
+    rocks, detours = result.rocks, []
+    for v in result.visits:
+        if v.plan and v.plan not in detours:
+            detours.append(v.plan)
     moved_to = {place: sum(r.moved_to[place] for r in results) / len(results) for place in result.dump_busy_percent}
     return {
         "loading": describe_load(filled), "worked_hours": round(shift.seconds / 3600, 3),
@@ -338,9 +363,16 @@ def fleet(request: FleetRequest):
             **request.blast.model_dump(), "closes_seconds": shift.closure.closes, "opens_seconds": shift.closure.opens,
             "held_trucks": result.held_trucks, "held_seconds": round(result.held_seconds, 1),
             "tonnes_without": round(summary(play_all(request, truck, hauls, filled, without, chances, blast=None)).mean, 1)},  # on average
-        # On average, if trucks could pass each other. None: they can.
+        # The rockfalls of the shift described, and what they cost on average.
+        "rockfalls": rocks and {
+            "falls": [{"road": f.road, "minute": round(f.minute, 1), "closes_seconds": round(f.closes, 1), "opens_seconds": round(f.opens, 1),
+                       **dict(zip(("x", "y", "height"), (round(v, 1) for v in spot(trips[0].network.roads[f.road], f))))} for f in rocks.falls],
+            "clear_min": request.rockfalls.clear_min, "rerouted": rocks.rerouted, "waited_trucks": rocks.waited_trucks,
+            "waited_seconds": round(rocks.waited_seconds, 1),
+            "tonnes_without": round(summary(play_all(request, truck, hauls, filled, without, chances, blast=None, rockfalls=None)).mean, 1)},
+        # On average, if trucks could pass each other. None: they can, or there are rockfalls, where it would take too long.
         "tonnes_without_traffic": round(summary(play_all(request, truck, without_traffic(hauls), filled, shift, chances,
-                                                         traffic=False)).mean, 1) if request.traffic else None,
+                                                         traffic=False)).mean, 1) if request.traffic and not rocks else None,
         "notes": result.notes,
         "hauls": [{
             "shovel": h.haul.shovel, "dump": h.haul.dump, "trucks": trucks, "working": h.haul.trucks,
@@ -358,7 +390,13 @@ def fleet(request: FleetRequest):
         "visits": [[v.truck, int(v.at_shovel), round(v.arrive, 2), round(v.start, 2), round(v.leave, 2), round(v.go, 2),
                     round(v.ready, 2), round(v.drive, 2), round(v.tonnes, 1)] for v in result.visits],
         # For drives held up by other trucks: visit number -> [planned seconds, real seconds since it set off], ...
-        "late": {i: [[round(a, 1), round(b, 1)] for a, b in v.way.progress()] for i, v in enumerate(result.visits) if v.behind > 0.5},
+        "late": {i: [[round(a, 1), round(b, 1)] for a, b in v.way.progress()] for i, v in enumerate(result.visits)
+                 if v.behind > 0.5 or any(start > v.go for start, _ in v.blocks)},
+        # Drives by another way than the usual one: visit number -> its place in "detours".
+        "detours": [route_points(trips[0 if plan.loaded else 1], plan) for plan in detours],
+        "by_detour": {i: detours.index(v.plan) for i, v in enumerate(result.visits) if v.plan},
+        # Waits for rock: visit number -> [from, to], ... in seconds from the start of the shift.
+        "blocks": {i: [[round(a, 1), round(b, 1)] for a, b in v.blocks] for i, v in enumerate(result.visits) if v.blocks},
     }
 
 
@@ -376,7 +414,10 @@ def other_numbers(request: NumbersRequest):
 
 
 def drive_points(trip, start, end):
-    route, _ = quickest(trip, start, end)
+    return route_points(trip, quickest(trip, start, end)[0])
+
+
+def route_points(trip, route):
     return {"roads": [{"id": leg.road, "forward": leg.forward} for leg in route.legs],
             "points": [[round(v, 2) for v in point] for point in trip.profile(route)]}
 

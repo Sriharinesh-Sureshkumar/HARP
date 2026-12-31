@@ -122,6 +122,7 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   dump_spots: Record<string, number>;
   crushers: Record<string, { rate_t_per_h?: number; hopper_t?: number }>;
   blast?: { x: number; y: number; minute: number; clear_m?: number; close_before_min?: number; reopen_after_min?: number };
+  rockfalls?: { picked: { road: string; minute: number }[]; number: number; clear_min: number };
   hours?: number;
   availability_percent?: number;
   utilisation_percent?: number;
@@ -189,6 +190,10 @@ export interface FleetResult {
   late?: Record<string, number[][]>; // drives held up by others: visit number -> [planned, real seconds since it set off]
   tonnes_without_traffic?: number | null;
   blast?: BlastResult | null;
+  rockfalls?: RockfallsResult | null;
+  detours?: DrivenRoute[]; // other ways that trucks took round a closed road
+  by_detour?: Record<string, number>; // visit number -> its place in detours
+  blocks?: Record<string, number[][]>; // waits for rock: visit number -> [from, to]
 }
 
 /** Tonnes moved in each of the random shifts. 8 in 10 are between low and high. */
@@ -200,6 +205,16 @@ export interface RandomShifts {
   mean: number;
   low: number;
   high: number;
+}
+
+/** What rockfalls did in the shift shown, and cost on average. */
+export interface RockfallsResult {
+  falls: { road: string; minute: number; closes_seconds: number; opens_seconds: number; x: number; y: number; height: number }[];
+  clear_min: number;
+  rerouted: number; // drives
+  waited_trucks: number;
+  waited_seconds: number; // for all trucks together
+  tonnes_without: number; // on average, if there are random shifts
 }
 
 export interface BlastResult {

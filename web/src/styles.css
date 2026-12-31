@@ -90,6 +90,7 @@ summary { cursor: pointer; min-height: 1.75rem; }
 
 .results { display: grid; gap: 0.9rem; min-height: 9rem; align-content: start; }
 .rock .pair { align-items: end; }
+.fallen { align-items: end; }
 .spread { display: block; width: 100%; margin-top: 0.4rem; }
 .spread rect { fill: #fdeebc; }
 .spread line { stroke: var(--ink); stroke-opacity: 0.45; stroke-width: 1; }
@@ -97,6 +98,7 @@ summary { cursor: pointer; min-height: 1.75rem; }
 .spread-ends { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--soft-ink); }
 .load-facts { display: grid; gap: 0.4rem; }
 .load-facts h2 { font-size: 1rem; font-weight: 600; }
+.load-facts h3 { margin: 0; font-size: 0.9rem; font-weight: 600; }
 .load-facts dl { margin: 0; font-variant-numeric: tabular-nums; }
 .load-facts dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.15rem 0; border-bottom: 1px solid var(--line); }
 .load-facts dt { color: var(--soft-ink); }

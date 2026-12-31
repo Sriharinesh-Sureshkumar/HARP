@@ -9,9 +9,11 @@ import { readLoading, type LoadingText } from "./loading";
 import { LoadingPanel } from "./LoadingPanel";
 import { Assumed, Info, Section } from "./Info";
 import { keepLooks, readLooks } from "./looks";
+import { HeightChart } from "./HeightChart";
 import { MapEditor } from "./MapEditor";
 import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
+import type { Mark } from "./profile";
 import { buildPlayback, Clock, colourOf, lookOf, type FleetShow, type Look, type Looks } from "./playback";
 import { planSites, type Leaves } from "./sites";
 import { ControlRoom, RockNotes } from "./ControlRoom";
@@ -111,6 +113,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [marks, setMarks] = useState<Mark[]>([]); // the spot pointed at on the height chart
   const [attempt, setAttempt] = useState(0);
 
   const speed = readLimit(speedText, 100);
@@ -415,7 +418,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
             </label>
           ))}
         </fieldset>
-        <MineMapView mine={mine} own={opened !== null} plan={shownPlan} fleet={in3D ? null : fleet} closed={closed} start={shownStart} end={shownEnd}
+        <MineMapView mine={mine} own={opened !== null} plan={shownPlan} marks={marks} fleet={in3D ? null : fleet} closed={closed} start={shownStart} end={shownEnd}
           editing={editing} onEditing={setEditing}
           onCorners={(road, corners) => change(setCorners(draft, road, corners))}
           onMoveJunction={(junction, x, y) => change(moveJunction(draft, junction, x, y))}
@@ -428,7 +431,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
           onPlace={(id) => setSelection({ kind: "place", id })} />
         {in3D && (
           <Suspense fallback={<p className="view-message" role="status">Opening the 3D view…</p>}>
-            <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={shownPlan} fleet={fleet} closed={closed}
+            <MineView3D mine={mine} own={opened !== null} editing={editing !== null} plan={shownPlan} marks={marks} fleet={fleet} closed={closed}
               real={realRoads} onReal={setRealRoads}
               look={ground ?? (realRoads ? "photo" : "none")} onLook={setGround}
               start={shownStart} end={shownEnd} selectedRoad={selectedRoad}
@@ -453,6 +456,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
             onStart={showTrip(setStart)} onEnd={showTrip(setEnd)} onDismiss={() => setSelection(null)} />
         )}
       </div>
+      {shownPlan && <HeightChart plan={shownPlan} onMarks={setMarks} />}
       {fleet && room && <ControlRoom show={fleet} mine={mine} target={shift?.result.dispatch?.ratio ?? null} onClose={() => setRoom(false)} />}
       </div>
     </div>

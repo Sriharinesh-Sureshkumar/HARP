@@ -6,6 +6,7 @@ import { bearing, heightsOf, shapeOf } from "./curve";
 import { afterClick, aim, designOf, dragCorner, NORMAL_RADIUS_M, slopeInto, withPoint, type Editing } from "./edit";
 import type { FleetShow } from "./playback";
 import { addTruckDots } from "./trucks2d";
+import { markColour, type Mark } from "./profile";
 import { distance, heightColour, heightRange, placeName } from "./format";
 
 interface Props {
@@ -16,6 +17,7 @@ interface Props {
   onCorners: (road: string, corners: Corner[]) => void;
   onMoveJunction: (junction: string, x: number, y: number) => void;
   plan: Plan | null;
+  marks: Mark[]; // spots to mark on the routes
   fleet: FleetShow | null;
   closed: string[];
   start: string;
@@ -34,7 +36,7 @@ const SNAP_PX = 14; // a click this close to a road or junction joins it
 
 const spots = (points: Point[]): L.LatLngTuple[] => points.map((p) => [p[1]!, p[0]!]);
 
-export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJunction, plan, fleet, closed, start, end, selectedRoad, onRoad, onPlace, onSpot }: Props) {
+export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJunction, plan, marks, fleet, closed, start, end, selectedRoad, onRoad, onPlace, onSpot }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   // Leaflet keeps the first click handlers it is given, so they read the newest ones from here.
@@ -110,6 +112,14 @@ export function MineMapView({ mine, own, editing, onEditing, onCorners, onMoveJu
     draw(plan.fastest.points, "#f7bd16", 5);
     return () => void group.remove();
   }, [plan]);
+
+  useEffect(() => {
+    if (!marks.length) return;
+    const group = L.layerGroup().addTo(map.current!);
+    for (const { kind, x, y } of marks)
+      L.circleMarker([y, x], { radius: 8, color: "#1f2b33", weight: 3, fillColor: markColour[kind], fillOpacity: 1, pane: "routes", interactive: false }).addTo(group);
+    return () => void group.remove();
+  }, [marks]);
 
   const show = useRef(fleet);
   show.current = fleet;

@@ -37,6 +37,9 @@ of engine, not a test of this truck, and HARP's litres an hour are above Caterpi
 Useful options: `--driving ultra-safe`, `--close ROAD`, `--speed-limit KMH`,
 `--max-grade PERCENT` and `--roads`. Run `harp route --help` for the rest.
 
+On the website, a chart under the map shows the road's height and the truck's speed along both routes. Point at it, or
+use the arrow keys, to mark that spot on the map and see its slope, speed and time.
+
 ### Rock and loading
 
 `harp load` works out how many bucket passes fill the truck, its payload, the solid rock it carries

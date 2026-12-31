@@ -16,6 +16,7 @@ import { Assumed, Info } from "./Info";
 import { liftTowardsEye } from "./lift";
 import { waitingCount } from "./MineMapView";
 import type { FleetShow } from "./playback";
+import { markColour, type Mark } from "./profile";
 import { addBlast } from "./blast3d";
 import { addRocks } from "./rocks3d";
 import { addMachines } from "./machines3d";
@@ -31,6 +32,7 @@ interface Props {
   look: GroundLook;
   onLook: (look: GroundLook) => void;
   plan: Plan | null;
+  marks: Mark[]; // spots to mark on the routes
   fleet: FleetShow | null;
   closed: string[];
   start: string;
@@ -89,7 +91,7 @@ interface Stage {
   canvas: HTMLCanvasElement;
 }
 
-export default function MineView3D({ mine, own, editing, real, onReal, look: wanted, onLook, plan, fleet, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
+export default function MineView3D({ mine, own, editing, real, onReal, look: wanted, onLook, plan, marks, fleet, closed, start, end, selectedRoad, onRoad, onPlace }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const north = useRef<HTMLSpanElement>(null);
   const [stage, setStage] = useState<Stage | null>(null);
@@ -245,6 +247,24 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
     stage.draw();
     return remove;
   }, [stage, plan, real]);
+
+  useEffect(() => {
+    if (!stage || !marks.length) return;
+    const dots = marks.map(({ kind, x, y, height }) => {
+      const dot = document.createElement("div");
+      dot.className = "route-mark";
+      dot.style.background = markColour[kind];
+      const label = new CSS2DObject(dot);
+      label.position.set(...toWorld([x, y, height], centre));
+      stage.world.add(label);
+      return label;
+    });
+    stage.draw();
+    return () => {
+      dots.forEach((dot) => dot.removeFromParent());
+      stage.draw();
+    };
+  }, [stage, marks]);
 
   // The fleet's routes, then its trucks.
   useEffect(() => {

@@ -187,6 +187,33 @@ summary { cursor: pointer; min-height: 1.75rem; }
 .mix i { display: block; height: 100%; background: var(--yellow); }
 .mix b { position: absolute; top: -0.2rem; bottom: -0.2rem; width: 3px; margin-left: -1.5px; background: var(--ink); }
 
+/* Height and speed along the route, under the map. */
+.height-chart { display: grid; gap: 0.3rem; padding: 0.6rem 1rem; background: var(--sheet); border-top: 1px solid var(--ink); font-size: 0.85rem; }
+.height-chart > header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.height-chart h2 { font-size: 1rem; font-weight: 600; }
+.height-chart .quiet-button { min-height: 1.5rem; padding: 0; white-space: nowrap; }
+.height-columns { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: 1.5rem; }
+.height-plot { min-width: 0; height: 204px; cursor: crosshair; touch-action: pan-y; }
+.height-plot svg { display: block; }
+.height-plot text { font-size: 12px; fill: var(--soft-ink); font-variant-numeric: tabular-nums; }
+.height-plot .grid { stroke: var(--line); }
+.height-plot .cursor { stroke: var(--ink); }
+.height-plot path { fill: none; stroke-width: 2; stroke-linejoin: round; }
+/* Yellow alone is too pale here, so it has the same dark edge as on the map. */
+.line-fastest path:first-child { stroke: var(--ink); stroke-width: 4; }
+.line-fastest path { stroke: var(--yellow); }
+.line-shortest path { stroke: var(--green); stroke-width: 4; }
+.height-plot circle { stroke: var(--ink); stroke-width: 2; }
+.dot-fastest { fill: var(--yellow); }
+.dot-shortest { fill: var(--green); }
+.height-facts { align-self: center; }
+.height-facts p { font-weight: 600; }
+.height-facts table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.height-facts th, .height-facts td { padding: 0.15rem 0 0.15rem 0.5rem; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; white-space: nowrap; }
+.height-facts th:first-child { padding-left: 0; text-align: left; color: var(--soft-ink); }
+.height-facts .key { display: inline-block; margin-right: 0.4rem; vertical-align: 0.2rem; }
+.route-mark { width: 18px; height: 18px; border: 3px solid var(--ink); border-radius: 50%; }
+
 /* What happened when rock fell. */
 .rock-notes { position: absolute; right: 3.6rem; top: 11.4rem; z-index: 1001; display: grid; gap: 0.5rem; width: 20rem; max-height: calc(100% - 12.4rem); overflow-y: auto; }
 .rock-note { display: grid; gap: 0.3rem; padding: 0.7rem 0.9rem; background: var(--sheet); border: 1px solid var(--ink); border-top: 6px solid var(--red); border-radius: 4px; font-size: 0.85rem; }
@@ -300,6 +327,9 @@ button.place { padding: 0 0 8px; background: none; border: 0; line-height: inher
   .page:has(.control-room) { grid-template-rows: auto auto; }
   .page:has(.control-room) .map-side { grid-template-rows: 88dvh auto; }
   .control-room { height: auto; }
+  .page:has(.height-chart) { grid-template-rows: auto auto; }
+  .page:has(.height-chart) .map-side { grid-template-rows: 58dvh auto; }
+  .height-columns { grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
   .control-columns { grid-template-columns: 1fr; gap: 1rem; }
   .control-columns > div { max-height: 18rem; }
   .rock-notes { left: 0.5rem; right: 0.5rem; top: auto; bottom: 0.5rem; width: auto; max-height: 40%; }

@@ -2030,3 +2030,46 @@ in fuel than they are. The repairs price still depends on Caterpillar's average 
 and https://s7d2.scene7.com/is/content/Caterpillar/CM20210223-ddcab-de6e4
 
 **Next:** options for the AI dispatch experiment.
+
+## 2026-12-31: Task 34, height and speed chart
+
+**Direction first: is machine learning needed?** No. HARP's answers come from physics, shortest-path search and
+simulation. The AI dispatch experiment planned in Task 33 is dropped: fixed trucks already move 92 to 94% of the
+tonnes that would be possible with no waiting, so there is little left for it to win.
+
+| Option | For | Against |
+|---|---|---|
+| Safety assistant over US accident reports and haul road rules | Real public data, a real need for text search | Report counts are not a risk figure. Licences of the rulebooks not checked |
+| Rock size from a photo | Real input to HARP | Data not checked. Rock size to bucket fill needs an assumption |
+| Assistant that runs HARP from plain questions | Useful for planners | Simple questions do not need it |
+| No AI | Honest and quickest | Nothing to show for AI |
+
+**Owner's choice:** no AI now. Finish HARP as a mining and software project, deploy it, and look at AI later if there is time.
+Before the launch: this chart, then breakdowns. For a slow free server: measure first, then save the usual answers.
+
+**What was done**
+- A chart under the map: road height above, truck speed below, for the fastest and shortest routes.
+- Pointing at it, touching it or using the arrow keys marks the spot on the map and in 3D. A table shows height,
+  slope, speed and time there, or facts about the whole route.
+- The server already sent every number, so the API did not change.
+
+**Choices**
+- Two charts over one distance, not one chart with two scales, which would suggest links that are not there.
+- Heights are drawn taller than distances. The "i" says by how much, and the table gives the real slope, measured over 20 m.
+- The two routes share a distance, not a place: after 5 km they can be on different roads. The "i" says so.
+
+**Checks**
+- Start, end and a spot at 5.05 km match the API: 1,921 m and 18 min 31 s on the fastest route, 1,956 m and 19 min 29 s
+  on the shortest.
+- By hand, on a small test map with a road rising 6 m in every 80 m: 7.5% and 115 m high after 200 m. The chart shows the same.
+- In a browser: Bingham Canyon, a map opened from files, one route and two, 3D, hiding the chart, keys, and a phone size.
+
+**Known limit:** in 3D the mark can be hidden behind a place name.
+
+**Files:** new `web/src/HeightChart.tsx`, `web/src/profile.ts`, `web/src/profile.test.ts`. Changed `web/src/App.tsx`,
+`web/src/MineMapView.tsx`, `web/src/MineView3D.tsx`, `web/src/styles.css`, `README.md`.
+
+**Commands and results:** `python -m pytest -q`: 835 passed, 1 expected failure (road 2). `npm test`: 194 passed.
+`npm run build`: succeeded.
+
+**Next:** breakdowns of trucks and shovels, starting with published figures and options.

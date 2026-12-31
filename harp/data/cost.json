@@ -1,0 +1,34 @@
+{
+  "note": "Prices in US dollars. Every one can be changed for a plan. Haulage only: no crusher, blasting, roads, other machines or staff.",
+  "memo": {
+    "title": "North Dakota Public Service Commission, Policy Memorandum No. 16, variable costs of July 1, 2026",
+    "url": "https://www.psc.nd.gov/sites/default/files/documents/jurisdiction/coal_mining/policy_memoranda/Pmemo16_var_cost_update_pkg_10-19-26.pdf",
+    "method": "Policy Memorandum No. 16, 2024 changes, pages 5 to 9",
+    "method_url": "https://www.psc.nd.gov/sites/www/files/documents/jurisdiction/coal_mining/policy_memoranda/PMEMO16%20(2024%20changes).pdf",
+    "truck_total_per_h": 289.35,
+    "loader_total_per_h": 552.25,
+    "profit_and_overhead_percent": 15
+  },
+  "fuel_per_l": {"value": 0.745, "source": "memo: $2.820 per US gallon, without federal and state taxes"},
+  "driver_per_h": {"value": 74.58, "source": "memo: wage of $41.20 with pension, insurance and taxes. Paid for the whole shift"},
+  "tyre_price": {"value": 14299, "source": "memo: one 27.00 R49 (E-4)"},
+  "tyres": {"value": 6, "source": "Caterpillar 777 specification sheet AEXQ3420-05"},
+  "tyre_life_h": {
+    "low": 5500, "value": 7250, "high": 9000,
+    "source": "5,500: a supplier's projection for a TR100, a truck of the same class. 9,000: the target of one mine for its HD785-7 trucks. Middle: our own choice",
+    "urls": ["https://www.tnr-international.com/solutions/product/mining-site-in-erdos-china/",
+             "https://ijsr.internationaljournallabs.com/index.php/ijsr/article/download/2843/1626/16378"]
+  },
+  "repairs_per_h": {
+    "low": 21, "value": 34, "high": 48,
+    "source": "assumed: repairs, oil, filters and wear parts. Not a quoted price. It is what is left of the memo's total for a 777 after every other part, with Cat's medium fuel use for the 777-07 and the 777G and the two tyre lives above, and 5% sales tax",
+    "fuel_url": "https://wheelercat.com/wp-content/uploads/2023/01/Cat-Performance-Handbook-from-VST-fuel-consumption-2022-12-09T21-20-09.pdf",
+    "medium_fuel_gal_per_h": {"777-07": 15.63, "777G": 23.3}
+  },
+  "truck_price": {"value": 1905000, "source": "memo: list price of a 777 less 5%, without taxes"},
+  "truck_resale": {"value": 1100000, "source": "memo: worth after 7 years and about 20,000 hours"},
+  "truck_life_h": {"value": 20000, "source": "memo's method"},
+  "hours_a_year": {"value": 3000, "source": "memo's method"},
+  "interest_percent": {"value": 9.5, "source": "memo: 8.75% interest and 0.75% insurance"},
+  "shovel_per_h": {"value": 480, "source": "assumed: a stand-in. The memo's total for a Cat 993 wheel loader without 15% profit and overhead. HARP's shovel is a Cat 6020, for which no price was found"}
+}

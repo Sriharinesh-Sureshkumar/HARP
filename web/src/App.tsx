@@ -368,7 +368,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
 
         <LoadingPanel text={loadingText} wholeTime={wholeTime} onText={setLoadingText} onWholeTime={setWholeTime} />
 
-        {several ? <FleetResults mine={mine} text={fleetText} drive={drive} problem={wrongBox} onResult={setShift} /> : (
+        {several ? <FleetResults mine={mine} text={fleetText} onText={setFleetText} drive={drive} problem={wrongBox} onResult={setShift} /> : (
         <div className="results" aria-live="polite" aria-busy={busy}>
           {fixFirst && <p className="problem">{fixFirst}</p>}
           {problem ? (

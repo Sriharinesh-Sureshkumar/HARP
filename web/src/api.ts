@@ -124,6 +124,7 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   blast?: { x: number; y: number; minute: number; clear_m?: number; close_before_min?: number; reopen_after_min?: number };
   rockfalls?: { picked: { road: string; minute: number }[]; number: number; clear_min: number };
   dispatch?: { rule: DispatchRule; ratio?: number; margin_loads?: number };
+  prices?: Record<string, number>; // the names are in harp/cost.py
   hours?: number;
   availability_percent?: number;
   utilisation_percent?: number;
@@ -135,6 +136,42 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
 
 export type ShownShift = "typical" | "lowest" | "highest" | number; // a number keeps the same random shift, from 0
 export type DispatchRule = "soonest" | "queue" | "idle";
+
+/** US dollars. */
+export interface Money {
+  low: number;
+  middle: number;
+  high: number;
+}
+
+/** Haulage only, on average over the random shifts. */
+export interface CostResult {
+  total: Money;
+  parts: Record<string, Money>;
+  per_tonne: Money | null;
+  running_per_tonne: Money | null;
+  per_ore_tonne: Money | null;
+  tonnes: number;
+}
+
+export interface FleetOption {
+  trucks: number[]; // to own, at each shovel
+  tonnes: number;
+  ratio: number | null;
+  cost_per_tonne: Money | null;
+  total: Money;
+}
+
+export interface Cheapest {
+  shovels: string[];
+  target_t: number | null;
+  most_t: number;
+  close: [number, number]; // these numbers of trucks cost about the same
+  close_percent: number;
+  now: FleetOption;
+  best: FleetOption | null; // null: no fleet moves the target
+  rows: FleetOption[];
+}
 
 export interface CrusherResult {
   rate_t_per_h: number;
@@ -182,6 +219,7 @@ export interface FleetResult {
   solid_m3: number;
   trips: number;
   fuel_litres: RouteResult["fuel_litres"];
+  cost?: CostResult;
   dump_busy_percent: Record<string, number>;
   crushers: Record<string, CrusherResult>;
   notes: string[];
@@ -228,7 +266,7 @@ export interface Comparison {
   practice: number;
   splits: number;
   shovels: string[];
-  rows: { name: "now" | "best" | DispatchRule; trucks: number[]; tonnes: number; ratio: number | null; better: number }[];
+  rows: { name: "now" | "best" | DispatchRule; trucks: number[]; tonnes: number; ratio: number | null; better: number; cost_per_tonne: Money | null }[];
 }
 
 /** What a truck did about a rockfall. */
@@ -304,6 +342,9 @@ export const getOtherNumbers = (question: string, shovel: string, signal: AbortS
   send<OtherNumbers>("/api/fleet/numbers", { ...JSON.parse(question), shovel }, signal);
 
 export const getComparison = (question: string, signal: AbortSignal) => send<Comparison>("/api/fleet/compare", question, signal);
+
+export const getCheapest = (question: string, target_t: number | null, signal: AbortSignal) =>
+  send<Cheapest>("/api/fleet/cheapest", { ...JSON.parse(question), target_t }, signal);
 
 export const checkMap = (map: MineMap, signal: AbortSignal) => send<Warnings>("/api/check", { map }, signal);
 

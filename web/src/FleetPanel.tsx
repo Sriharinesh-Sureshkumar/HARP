@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { getComparison, getFleet, getOtherNumbers, Problem, type Comparison, type DispatchResult, type DispatchRule, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
+import { CostFacts, dollars, PriceBoxes } from "./CostPanel";
 import { BLAST, MARGIN, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText, type RocksText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
@@ -93,6 +94,7 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
         );
       })}
       <DispatchBoxes dispatch={text.dispatch} onDispatch={(change) => onText({ ...text, dispatch: { ...text.dispatch, ...change } })} box={box} />
+      <PriceBoxes costs={text.costs} onCosts={(change) => onText({ ...text, costs: { ...text.costs, ...change } })} box={box} />
       <Section title="Traffic"
         info={<>
           <p>Trucks do not overtake. Each one keeps the distance it needs to stop, with the driver's reaction time, plus one place in a queue. So it can stop even if the truck ahead stops dead.</p>
@@ -268,8 +270,8 @@ function RockBoxes({ rocks, onRocks, box }: {
 }
 
 /** Asks the server for the shift whenever something changes. problem: something to correct on this page first. */
-export function FleetResults({ mine, text, drive, problem, onResult }: {
-  mine: MineMap; text: FleetText; drive: Omit<TripSettings, "start" | "end">; problem: string | null;
+export function FleetResults({ mine, text, onText, drive, problem, onResult }: {
+  mine: MineMap; text: FleetText; onText: (text: FleetText) => void; drive: Omit<TripSettings, "start" | "end">; problem: string | null;
   onResult: (shift: { result: FleetResult; spots: Record<string, number> } | null) => void;
 }) {
   const [result, setResult] = useState<FleetResult | null>(null);
@@ -347,6 +349,10 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
             </p>
           </div>
           {[...result.notes, ...result.loading.warnings].map((note) => <p key={note} className="warnings">{readable(note)}</p>)}
+          {result.cost && <CostFacts cost={result.cost} question={answered} onTrucks={(trucks) => onText({
+            ...text, hauls: { ...text.hauls, ...Object.fromEntries(Object.entries(trucks).map(([shovel, number]) =>
+              [shovel, { ...haulOf(text, mine, shovel), trucks: String(number) }])) },
+          })} />}
           {result.dispatch && <DispatchFacts key={answered} dispatch={result.dispatch} mean={result.random?.mean ?? result.tonnes} question={answered} random={Boolean(result.random)} />}
           {result.blast && (
             <div className="load-facts">
@@ -441,11 +447,11 @@ function Compare({ question, rule }: { question: string; rule: DispatchRule }) {
       {found && <>
         <p role="status">{compareWords(row(rule).tonnes, row("best").tonnes, row(rule).better, found.shifts)}</p>
         <table>
-          <thead><tr><th scope="col">Trucks</th><th scope="col">Start</th><th scope="col">Moved</th><th scope="col">Waste per ore</th></tr></thead>
+          <thead><tr><th scope="col">Trucks</th><th scope="col">Start</th><th scope="col">Moved</th><th scope="col">Waste per ore</th><th scope="col">A tonne</th></tr></thead>
           <tbody>
             {found.rows.map((r) => (
               <tr key={r.name} className={r.name === rule ? "now" : undefined}>
-                <th scope="row" className="wraps">{names[r.name]}</th><td>{r.trucks.join("/")}</td><td>{tonnes(r.tonnes)}</td><td>{r.ratio?.toFixed(2) ?? "–"}</td>
+                <th scope="row" className="wraps">{names[r.name]}</th><td>{r.trucks.join("/")}</td><td>{tonnes(r.tonnes)}</td><td>{r.ratio?.toFixed(2) ?? "–"}</td><td>{r.cost_per_tonne ? dollars(r.cost_per_tonne.middle) : "–"}</td>
               </tr>
             ))}
           </tbody>

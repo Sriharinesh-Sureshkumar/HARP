@@ -13,7 +13,9 @@ from dataclasses import dataclass, replace
 from itertools import combinations
 
 from harp.compare import PlanError
+from harp.cost import average_fuel
 from harp.dispatch import RULES
+from harp.fuel import Fuel
 from harp.fleet import lucks, run, without_traffic
 
 MOST_TRUCKS = 100  # in the whole fleet. Chosen by us, like the next one
@@ -33,6 +35,7 @@ class Tried:
     tonnes: tuple  # of each shift
     ore: float  # on average
     waste: float
+    fuel: Fuel  # on average
 
     @property
     def mean(self):
@@ -83,20 +86,8 @@ def best_split(truck, hauls, load, shift, ratio, seed):
         raise PlanError(f"There are more than {MOST_SPLITS:,} ways to split these trucks. Use fewer trucks or shovels to compare.")
     practice = lucks(load, PRACTICE_SHIFTS, f"{seed}/practice")
     # First each shovel alone: what would it move with 1, 2, 3 ... trucks?
-    alone = []
-    for haul in without_traffic(hauls):
-        crushers = {place: crusher for place, crusher in base.crushers.items() if place == haul.dump}
-        own = replace(base, crushers=crushers, spots={place: n for place, n in base.spots.items() if place == haul.dump})
-        alone.append([0.0] + [math.fsum(run(truck, [replace(haul, trucks=n)], load, own, luck).tonnes for luck in practice[:QUICK_SHIFTS])
-                              / QUICK_SHIFTS for n in range(1, total - len(hauls) + 2)])
-    target = None if ratio is None else ratio / (1 + ratio)
-
-    def share(tonnes):
-        return math.fsum(t for t, w in zip(tonnes, waste) if w) / (math.fsum(tonnes) or 1)
-    guesses = []
-    for split in split_ways(total, len(hauls)):
-        tonnes = [curve[n] for curve, n in zip(alone, split)]
-        guesses.append((split, math.fsum(tonnes), 0.0 if target is None else abs(share(tonnes) - target)))
+    alone = [alone_curve(truck, haul, load, base, practice, total - len(hauls) + 1) for haul in hauls]
+    guesses = [guess(alone, split, waste, ratio) for split in split_ways(total, len(hauls))]
     near = [g for g in guesses if g[2] <= NEAR] or [min(guesses, key=lambda g: g[2])]
     # Then the most promising ones together, with traffic.
     finals = []
@@ -104,6 +95,26 @@ def best_split(truck, hauls, load, shift, ratio, seed):
         results = [run(truck, with_trucks(hauls, split), load, base, luck) for luck in practice]
         finals.append((math.fsum(r.tonnes for r in results), split))
     return max(finals)[1], len(guesses)
+
+
+def alone_curve(truck, haul, load, shift, practice, most):
+    """What one shovel would move with 0, 1, 2 ... most trucks, if it had the roads and its dump to itself."""
+    [haul] = without_traffic([haul])
+    own = replace(shift, crushers={place: crusher for place, crusher in shift.crushers.items() if place == haul.dump},
+                  spots={place: n for place, n in shift.spots.items() if place == haul.dump})
+    quick = practice[:QUICK_SHIFTS]
+    return [0.0] + [math.fsum(run(truck, [replace(haul, trucks=n)], load, own, luck).tonnes for luck in quick) / len(quick)
+                    for n in range(1, most + 1)]
+
+
+def guess(alone, split, waste, ratio):
+    """(split, its tonnes, how far its share of waste is from the target). A guess, from each shovel alone."""
+    tonnes = [curve[n] for curve, n in zip(alone, split)]
+    whole = math.fsum(tonnes)
+    if ratio is None:
+        return split, whole, 0.0
+    share = math.fsum(t for t, w in zip(tonnes, waste) if w) / (whole or 1)
+    return split, whole, abs(share - ratio / (1 + ratio))
 
 
 def with_trucks(hauls, split):
@@ -120,7 +131,7 @@ def compare_dispatch(truck, fixed_hauls, hauls, load, shift, chances, seed):
     def tried(name, which, where, split):
         results = [run(truck, with_trucks(which, split), load, where, luck) for luck in chances]
         ore, rock = (math.fsum(side) / len(results) for side in zip(*(moved(r, waste) for r in results)))
-        return Tried(name, split, tuple(r.tonnes for r in results), ore, rock)
+        return Tried(name, split, tuple(r.tonnes for r in results), ore, rock, average_fuel(r.fuel for r in results))
     split, splits = best_split(truck, fixed_hauls, load, shift, shift.dispatch.ratio, seed)
     best = tried("best", fixed_hauls, fixed, split)
     now = tried("now", fixed_hauls, fixed, tuple(h.trucks for h in hauls))

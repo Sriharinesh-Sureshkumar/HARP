@@ -126,6 +126,19 @@ did not win in any setup tried on Bingham Canyon's mapped roads.** With 30 truck
 
 On the website, **Control room** shows every truck, the queues, ore against waste, and what just happened.
 
+Each shift also has a **haulage cost** in US dollars for each tonne: fuel, drivers, tyres, repairs, owning the trucks, and
+the shovels. It leaves out the crusher, blasting, roads and staff, so it is not the cost of mining. To look for the
+cheapest number of trucks, or the cheapest fleet that moves a target:
+
+```powershell
+.venv\Scripts\harp fleet --haul shovel_east crusher 10 --haul shovel_south_low crusher 10 --haul shovel_south_high waste_dump_north_east 10 --cheapest --target 20000
+```
+
+Most prices are from a [2026 memo of the North Dakota Public Service Commission](https://www.psc.nd.gov/sites/default/files/documents/jurisdiction/coal_mining/policy_memoranda/Pmemo16_var_cost_update_pkg_10-19-26.pdf)
+that prices a Cat 777. They are not Bingham Canyon's own. **Repairs and the shovel's cost are assumed**, and the shovel's cost
+changes the cheapest number of trucks a lot. Every price can be changed (`--price driver_per_h 60`). All of them, with
+their sources, are in `harp/data/cost.json`.
+
 It is simplified: a queue at a shovel or dump does not block the road, trucks going opposite ways never wait for each
 other, speeding up again costs no extra fuel, and nothing breaks down in the middle of a shift. Real shifts differ more
 than the range shown.

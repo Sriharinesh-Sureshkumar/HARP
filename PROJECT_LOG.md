@@ -1878,3 +1878,84 @@ screen.
 `npm run build`: succeeded.
 
 **Next:** cost per tonne.
+
+## 2026-12-31: Task 32, cost per tonne and the cheapest number of trucks
+
+**Task:** turn each shift into money, and find the number of trucks that makes a tonne cheapest.
+
+**Options and choices (owner's picks)**
+
+| Question | Options | Choice and reason |
+|---|---|---|
+| Which costs? | A: running only. B: running and owning | B, shown apart. Deciding how many trucks to have needs both |
+| What is "cheapest"? | A: lowest truck cost for each tonne. B: cheapest fleet that moves a target. C: count the shovels too. D: C with an optional target | D. With A the answer is nearly always "very few trucks" |
+| Which prices? | A: US prices from one official memo, changeable. B: Indian prices. C: empty boxes | A. One dated source that names the Cat 777 |
+
+**Prices (US dollars, `harp/data/cost.json`)**
+
+| Price | Value | Source |
+|---|---|---|
+| Diesel | 0.745 a litre ($2.82 a gallon, no tax) | North Dakota PSC, Policy Memorandum 16, 2026 costs |
+| Driver with benefits | 74.58 an hour | Same |
+| Tyre 27.00 R49, six for each truck | 14,299 | Same |
+| New Cat 777, and its worth after 20,000 h | 1,905,000 and 1,100,000 | Same |
+| Interest and insurance | 9.5% a year | Same |
+| Tyre life | 5,500 to 9,000 h | A supplier's projection for a TR100, and one mine's target for HD785-7 trucks. Neither is a Cat 777 |
+| Repairs, oil and wear parts | 21 to 48 an hour | **Assumed.** Worked out by us, see below |
+| One shovel | 480 an hour | **Assumed.** The memo's Cat 993 wheel loader as a stand-in. No price was found for the Cat 6020 |
+
+- The repair range is what is left of the memo's $289.35 an hour for a 777 after its 15% profit and overhead, owning,
+  driver, 5% sales tax (assumed), fuel and tyres. Fuel is Cat's medium use for the 777-07 and the 777G. A test repeats
+  this sum. The memo discounts its repair rates by 45%, so real repairs may cost more.
+- Middle values (tyre life 7,250 h, repairs $34) are our own choice.
+
+**How it works**
+- Drivers, owning and shovels cost money for the whole shift, waiting too. Tyres and repairs only while trucks work.
+  Owning also counts trucks that are broken down.
+- The search tries several numbers of trucks. For each, it plays the 3 most promising splits on 4 practice shifts. The
+  fleets shown are then scored on 10 other shifts.
+- Every fleet must dig nearly the same mix of ore and waste, or the search would only dig the nearest rock.
+
+**Measured (Bingham Canyon, 8 hours, 10 trucks at each of 3 shovels)**
+- $3.33 for each tonne moved (3.08 to 3.60), and $4.74 for each tonne of ore.
+- Parts: fuel 0.84, drivers 0.78, owning 0.73, shovels 0.50, repairs 0.35, tyres 0.12.
+- Cheapest: 20 trucks (12, 1 and 7) at $3.20. But 19 to 27 trucks are within 1%, so there is no sharp best number.
+- To move 20,000 t: 25 trucks at $3.21. No fleet tried moved more than about 35,500 t.
+- Closing Shovel south low is cheaper: 12 and 7 trucks at the other two cost $2.96. HARP does not close shovels by
+  itself, but gives a hint when one gets a single truck.
+- Dispatch cost $3.35 against $3.20 for the best fixed split, with 20 trucks.
+
+| Shovel's cost an hour | Cheapest number of trucks |
+|---|---|
+| 0 | 9 |
+| 240 | 20 |
+| 480 (normal) | 20 |
+| 960 | 43 |
+
+So the answer leans on the one price that is only a stand-in.
+
+**Problem found: HARP's fuel use may be too high**
+- In this shift HARP uses 109 L an hour for each truck (97 to 121). Cat's table, from trucks in use in North America,
+  gives the 777-07 45 to 73 L an hour, and the 777G 67 to 110.
+- These hauls are long loaded climbs, which explains part of it. It is not known how much.
+- Nothing was tuned to fit. With fuel at Cat's medium 59 L an hour, the cost would be $2.94 in place of $3.33, and the
+  cheapest fleet 23 trucks in place of 20.
+
+**Known limits**
+- Haulage only. No crusher, blasting, road care, other machines, staff or profit. Not the cost of mining.
+- The prices are for reclamation work in North Dakota, not for Bingham Canyon.
+- The search leaves out dispatch, rockfalls and blasts. It took about 30 to 50 s here, and may be slower on a free server.
+- None of this has been checked against a real mine.
+
+**Checks:** owning and a whole shift by hand. With one shovel, the search agrees with trying every number of trucks. A
+dearer shovel never gives fewer trucks. In the browser: prices, the search with and without a target, "Use these trucks",
+the dispatch table, the example map, and a phone-sized screen.
+
+**Files:** added `harp/cost.py`, `harp/cheapest.py`, `harp/data/cost.json`, `tests/test_cost.py`, `web/src/CostPanel.tsx`.
+Changed `harp/fair.py`, `harp/cli.py`, `api/main.py`, `README.md`, `tests/test_api.py`, `tests/test_cli.py`, and in
+`web/src`: `App.tsx`, `FleetPanel.tsx`, `api.ts`, `fleet.ts`, `fleet.test.ts`, `styles.css`.
+
+**Commands and results:** `python -m pytest -q`: 833 passed, 1 expected failure (road 2). `npm test`: 187 passed.
+`npm run build`: succeeded.
+
+**Next:** check the fuel use, then the AI dispatch experiment.

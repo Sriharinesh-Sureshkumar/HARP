@@ -194,6 +194,8 @@ summary { cursor: pointer; min-height: 1.75rem; }
 .rock-note ul { max-height: 11rem; overflow-y: auto; border-block: 1px solid var(--line); }
 .rock-note li { display: grid; grid-template-columns: 2.6rem 3.4rem 1fr; align-items: baseline; }
 .rock-note .quiet-button { min-height: 1.6rem; padding: 0; }
+.load-facts .time small { font-size: 0.9rem; font-weight: 400; }
+.load-facts .target { display: grid; gap: 0.3rem; }
 .load-facts .main-button { justify-self: start; }
 .load-facts .wraps { white-space: normal !important; }
 .load-facts td { white-space: nowrap; }

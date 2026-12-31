@@ -142,3 +142,14 @@ def test_fleet_with_dispatch(capsys):
     assert "Fixed, best split" in out and "Dispatch, idle" in out
     code, _, err = run(capsys, *ask, "--compare")
     assert code and "need --dispatch" in err
+
+
+def test_fleet_cost(capsys):
+    ask = ("fleet", "--haul", "shovel_east", "crusher", 2, "--shifts", 2, "--hours", 2)
+    _, out, _ = run(capsys, *ask, "--cheapest", "--price", "shovel_per_h", 300)
+    assert "Haulage cost on average: $" in out and "Cheapest tonne:" in out and "   cheapest" in out
+    _, out, _ = run(capsys, *ask, "--cheapest", "--target", 999999)
+    assert "No fleet moved 999,999 t" in out
+    for wrong, words in ((("--target", 5), "needs --cheapest"), (("--price", "gold", 5), "no price called 'gold'")):
+        code, _, err = run(capsys, *ask, *wrong)
+        assert code and words in err

@@ -1,6 +1,7 @@
 // What a user types about a shift with several trucks. The limits are in harp/fleet.py.
 
 import blastData from "../../harp/data/blast.json";
+import costData from "../../harp/data/cost.json";
 import crusherData from "../../harp/data/crusher.json";
 import dispatchData from "../../harp/data/dispatch.json";
 import rockfallData from "../../harp/data/rockfall.json";
@@ -18,6 +19,7 @@ export interface FleetText {
   blast: BlastText;
   rocks: RocksText;
   dispatch: DispatchText;
+  costs: CostText;
   luck: LuckText;
   traffic: boolean; // false: trucks pass each other freely
 }
@@ -27,6 +29,22 @@ export interface RocksText {
   number: string;
   clear: string;
   picked: { road: string; minute: string }[]; // on roads the user chose
+}
+
+export type CostText = Record<string, string>; // price -> what was typed
+
+/** The prices with a box. The others can only be changed in the API and the command. */
+export const PRICES = [
+  { name: "fuel_per_l", label: "Diesel ($ a litre)" }, { name: "driver_per_h", label: "Driver ($ an hour)" },
+  { name: "tyre_price", label: "One tyre ($)" }, { name: "tyre_life_h", label: "Tyre life (h)" },
+  { name: "repairs_per_h", label: "Repairs ($ an hour)" }, { name: "shovel_per_h", label: "One shovel ($ an hour)" },
+  { name: "truck_price", label: "New truck ($)" }, { name: "truck_resale", label: "Worth after 20,000 h ($)" },
+];
+
+/** The usual price, or its range. */
+export function usualPrice(name: string): string {
+  const price = (costData as unknown as Record<string, { value: number; low?: number; high?: number }>)[name]!;
+  return price.low === undefined ? String(price.value) : `${price.low} to ${price.high}`;
 }
 
 export interface DispatchText {
@@ -72,6 +90,7 @@ export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "",
   blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" },
   rocks: { random: false, number: "", clear: "", picked: [] },
   dispatch: { on: false, rule: "soonest", ratio: "", margin: "" },
+  costs: {},
   luck: { on: true, shifts: "", seed: 1, show: "typical" }, traffic: true };
 
 /** Where the blast is: a spot, a place, or else the first shovel. */
@@ -101,7 +120,7 @@ export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
   return { dump: typed && dumps(mine).includes(typed.dump) ? typed.dump : normalDump(mine, shovel), trucks: typed?.trucks ?? TRUCKS };
 }
 
-type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "dispatch" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
+type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "dispatch" | "prices" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
 
 /** What to send, or a sentence that says what to correct. A shovel with 0 trucks is left out. */
 export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
@@ -171,6 +190,14 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
     if (![wanted.clear_min, ...wanted.picked.map((fall) => fall.minute)].every(Number.isFinite)) return "The rockfall boxes must hold numbers.";
     part.rockfalls = wanted;
   }
+  const prices: Record<string, number> = {};
+  for (const { name, label } of PRICES) {
+    const typed = text.costs[name]?.trim();
+    if (!typed) continue;
+    if (!Number.isFinite(Number(typed))) return `${label.split(" (")[0]} must be a number.`;
+    prices[name] = Number(typed);
+  }
+  if (Object.keys(prices).length) part.prices = prices;
   const { dispatch } = text;
   if (dispatch.on) {
     if (blast.on) return "Choose a blast or dispatch, not both in one shift. Switch one of them off.";

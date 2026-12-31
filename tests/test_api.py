@@ -408,3 +408,26 @@ def test_compare_with_fixed_trucks():
     assert "Let trips vary" in problems(client.post("/api/fleet/compare", json={"hauls": hauls, "shifts": 0}))
     many = [{**h, "trucks": 60} for h in hauls]
     assert "up to 100 trucks" in problems(client.post("/api/fleet/compare", json={"hauls": many, "shifts": 1, "hours": 1}))
+
+
+def test_a_shift_has_a_cost():
+    hauls = [{"shovel": "shovel_east", "dump": "crusher", "trucks": 3}, {"shovel": "shovel_south_high", "dump": "waste_dump_north_east", "trucks": 3}]
+    request = {"hauls": hauls, "shifts": 2, "hours": 3}
+    cost = client.post("/api/fleet", json=request).json()["cost"]
+    assert sum(part["middle"] for part in cost["parts"].values()) == pytest.approx(cost["total"]["middle"], abs=0.01)
+    assert cost["per_tonne"]["low"] < cost["per_tonne"]["middle"] < cost["per_tonne"]["high"] < cost["per_ore_tonne"]["high"]
+    assert cost["per_tonne"]["middle"] == pytest.approx(cost["total"]["middle"] / cost["tonnes"], rel=1e-3)
+    assert cost["parts"]["shovels"]["middle"] == 2 * 3 * 480
+    other = client.post("/api/fleet", json={**request, "prices": {"shovel_per_h": 100, "tyre_life_h": 6000, "repairs_per_h": 30}}).json()["cost"]
+    assert other["parts"]["shovels"]["middle"] == 600 and other["parts"]["tyres"]["low"] == other["parts"]["tyres"]["high"]
+    assert other["parts"]["fuel"] == cost["parts"]["fuel"]
+    assert "driver per h" in problems(client.post("/api/fleet", json={**request, "prices": {"driver_per_h": -1}}))
+
+
+def test_cheapest_fleet():
+    hauls = [{"shovel": "shovel_east", "dump": "crusher", "trucks": 2}]
+    data = client.post("/api/fleet/cheapest", json={"hauls": hauls, "shifts": 2, "hours": 2}).json()
+    assert data["best"]["cost_per_tonne"]["middle"] <= data["now"]["cost_per_tonne"]["middle"]
+    assert data["best"] in data["rows"] and data["close"][0] <= sum(data["best"]["trucks"]) <= data["close"][1]
+    data = client.post("/api/fleet/cheapest", json={"hauls": hauls, "shifts": 2, "hours": 2, "target_t": 1e6}).json()
+    assert data["best"] is None and data["most_t"] < 1e6

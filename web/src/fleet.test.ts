@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { MineMap, Place } from "./api";
-import { EMPTY, normalCrusher, readFleet, SPOT } from "./fleet";
+import { EMPTY, normalCrusher, readFleet, SPOT, usualPrice } from "./fleet";
 import { deedWords } from "./ControlRoom";
+import { cheapestWords } from "./CostPanel";
 import { compareWords } from "./FleetPanel";
 
 const place = (id: string, kind: Place["kind"]): Place => ({ id, kind, junction: "j" });
@@ -118,4 +119,20 @@ it("says what a truck did about a rockfall", () => {
   const deed = { truck: 0, seconds: 0, until: null, extra_seconds: 0 };
   expect(deedWords({ ...deed, what: "another way", extra_seconds: 190 })).toBe("takes another way, 3 min longer");
   expect(deedWords({ ...deed, what: "stops on road", until: 18000 })).toBe("stops on the road at a safe distance until 05:00");
+});
+
+describe("prices", () => {
+  it("sends only what was typed", () => {
+    expect(readFleet(EMPTY, mine)).not.toHaveProperty("prices");
+    expect(readFleet({ ...EMPTY, costs: { driver_per_h: "60", tyre_price: " " } }, mine)).toMatchObject({ prices: { driver_per_h: 60 } });
+    expect(readFleet({ ...EMPTY, costs: { driver_per_h: "lots" } }, mine)).toBe("Driver must be a number.");
+    expect([usualPrice("driver_per_h"), usualPrice("repairs_per_h")]).toEqual(["74.58", "21 to 48"]);
+  });
+  it("says how sure the cheapest fleet is", () => {
+    const option = (trucks: number[], middle: number) => ({ trucks, tonnes: 1, ratio: null, total: { low: 0, middle: 0, high: 0 }, cost_per_tonne: { low: 0, middle, high: 0 } });
+    const found = { shovels: [], target_t: null, most_t: 35503, close: [19, 27] as [number, number], close_percent: 1, now: option([10, 10, 10], 3.326), best: option([12, 1, 7], 3.201), rows: [] };
+    expect(cheapestWords(found)).toBe("A tonne is cheapest with 20 trucks: $3.20. Yours: 30 trucks, $3.33. But 19 to 27 trucks cost about the same (within 1%), so choose by how much you must move.");
+    expect(cheapestWords({ ...found, target_t: 20000 })).toMatch(/moves 20,000 t needs 20 trucks/);
+    expect(cheapestWords({ ...found, target_t: 60000, best: null })).toBe("No fleet moved 60,000 t. The most was 35,503 t.");
+  });
 });

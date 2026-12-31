@@ -10,11 +10,13 @@ harp check my_mine.json              look for mistakes in a map
 import argparse
 import math
 import sys
-from dataclasses import replace
+from dataclasses import fields, replace
 
 from harp import checker
 from harp.blast import Blast
+from harp.cheapest import SAME, cheapest
 from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
+from harp.cost import PARTS, RUNNING, Prices, average_fuel, shift_cost
 from harp.dispatch import MARGIN_LOADS, RULES, with_dispatch
 from harp.fair import compare_dispatch, fixed_ratio
 from harp.fleet import (MOST_SHIFTS, TABLE_SHIFTS, Crusher, Shift, lucks, plan_hauls, run_many, summary, try_trucks, with_blast,
@@ -123,6 +125,11 @@ def build_parser():
                        help=f"with --dispatch: truckloads of imbalance that are allowed. Normally {MARGIN_LOADS} (assumed)")
     fleet.add_argument("--compare", action="store_true",
                        help="with --dispatch: also compare with the best fixed split of the trucks. Takes a minute or more")
+    names = [f.name for f in fields(Prices)]
+    fleet.add_argument("--price", nargs=2, action="append", default=[], metavar=("NAME", "DOLLARS"),
+                       help=f"change a price or a life in hours. Names: {', '.join(names)}. The usual ones are in harp/data/cost.json")
+    fleet.add_argument("--cheapest", action="store_true", help="look for the number of trucks that makes a tonne cheapest. Takes a minute or more")
+    fleet.add_argument("--target", type=positive, metavar="TONNES", help="with --cheapest: the cheapest fleet that moves this much in the shift")
     fleet.add_argument("--crusher", nargs=3, action="append", default=[], metavar=("PLACE", "T_PER_HOUR", "HOPPER_T"),
                        help=f"a crusher's limit and the tonnes its hopper holds. "
                             f"Normally the map's own limit or {Crusher.rate_t_per_h:g}, and {Crusher.hopper_t:g}")
@@ -237,6 +244,9 @@ def show_fleet(options):
     truck, filled = filled_truck(options)
     shift = Shift(options.hours, options.availability, options.utilisation,
                   {dump: whole(spots, "The dump spots") for dump, spots in options.dump_spots})
+    prices = asked_prices(options)
+    if options.target and not options.cheapest:
+        raise PlanError("--target needs --cheapest.")
     limits = {place: (number(rate, "The crusher limit"), number(hopper, "The hopper size"))
               for place, rate, hopper in options.crusher}
     loaded, empty = (prepare(network, truck, load, options.driving, options.speed_limit, options.max_grade,
@@ -297,6 +307,7 @@ def show_fleet(options):
             print(f"  Averages of {min(options.shifts, TABLE_SHIFTS)} random shifts")
     print(f"\nWhole fleet: {result.tonnes:,.0f} t in {result.trips} trips, {result.solid_m3:,.0f} m3 solid, "
           f"{result.fuel.middle:,.0f} L ({result.fuel.low:,.0f} to {result.fuel.high:,.0f})")
+    show_cost(options, network, truck, filled, shift, prices, sum(trucks for *_, trucks in wanted), fixed, results, chances)
     for dump, busy in result.dump_busy_percent.items():
         print(f"  {dump}: trucks are tipping {busy:.0f}% of the time")
     for place, c in result.crushers.items():
@@ -320,6 +331,49 @@ def show_fleet(options):
     if shift.availability_percent == shift.utilisation_percent == 100:
         print("  Note: a best case. No breakdowns and no breaks, unless you set --availability and --utilisation.")
     print(f"\n{'Trucks pass each other freely here.' if options.no_traffic else 'Trucks do not overtake, and keep a gap they can stop in.'}\n{WARNING}")
+
+
+def asked_prices(options):
+    known, asked = {f.name for f in fields(Prices)}, {}
+    for name, value in options.price:
+        if name not in known:
+            raise PlanError(f"There is no price called '{name}'. Use one of: {', '.join(sorted(known))}.")
+        asked[name] = number(value, f"The price of {name}")
+    return Prices(**asked)
+
+
+def dollars(amount):
+    return "-" if amount is None else f"${amount.middle:,.2f} ({amount.low:,.2f} to {amount.high:,.2f})"
+
+
+def show_cost(options, network, truck, filled, shift, prices, trucks, hauls, results, chances):
+    """hauls: with fixed trucks."""
+    waste = [network.places[h.dump].kind != "crusher" for h in hauls]
+    ore, rock = (math.fsum(h.tonnes for r in results for h, w in zip(r.hauls, waste) if w == kind) / len(results) for kind in (False, True))
+    cost = shift_cost(prices, shift, trucks, sum(h.trucks for h in hauls), len(hauls), average_fuel(r.fuel for r in results), ore + rock, ore)
+    print(f"  Haulage cost{' on average' if options.shifts else ''}: {dollars(cost.per_tonne())} US for each tonne moved, "
+          f"{dollars(cost.per_ore_tonne)} for each tonne of ore")
+    print(f"    Running the trucks {dollars(cost.per_tonne(RUNNING))}. " + ", ".join(
+        f"{name} {cost.per_tonne((name,)).middle:.2f}" for name in PARTS if cost.tonnes))
+    print("    Repairs and the shovel's cost are assumed. No crusher, blasting, roads or staff")
+    if not options.cheapest:
+        return
+    found = cheapest(truck, hauls, filled, shift, prices, waste, chances, options.seed, options.target)
+    if found.best is None:
+        print(f"  No fleet moved {options.target:,.0f} t. The most was {found.most_t:,.0f} t")
+    else:
+        what = f"Cheapest fleet that moves {options.target:,.0f} t" if options.target else "Cheapest tonne"
+        print(f"  {what}: {sum(found.best.trucks)} trucks, {'/'.join(map(str, found.best.trucks))}")
+    print("    Trucks   At each shovel    Tonnes   Dollars a tonne   Waste per ore")
+    for row in found.rows:
+        each = row.cost.per_tonne()
+        print(f"    {sum(row.trucks):>6}   {'/'.join(map(str, row.trucks)):>14}   {row.tonnes:>7,.0f}   {f'{each.middle:.2f}' if each else '-':>15}   "
+              f"{'-' if row.ratio is None else f'{row.ratio:.2f}':>13}{'   cheapest' if row is found.best else ''}")
+    if not options.target:
+        print(f"    From {found.close[0]} to {found.close[1]} trucks, a tonne costs about the same (within {SAME:.0%})")
+    if found.best and len(hauls) > 1 and 1 in found.best.trucks:
+        print("    A shovel gets only 1 truck, so leaving it out may be cheaper. Search again without it to check")
+    print("    For fixed trucks, without rockfalls or a blast. The shovel's cost is assumed, and changes this answer a lot")
 
 
 def show_dispatch(options, shift, result, truck, fixed, hauls, filled, chances):

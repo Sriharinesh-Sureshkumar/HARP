@@ -26,12 +26,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import harp
 from harp.blast import Blast
+from harp.cheapest import SAME, cheapest
 from harp.checker import check
 from harp.compare import PlanError, compare, fill, find_place, prepare, quickest, usual_load
+from harp.cost import PARTS, RUNNING, Prices, average_fuel, owned, shift_cost
 from harp.dispatch import MARGIN_LOADS, RULES, with_dispatch
 from harp.fair import compare_dispatch
 from harp.fleet import (MOST_HAULS, MOST_SHIFTS, TABLE_SHIFTS, Shift, lucks, plan_hauls, run, summary, try_trucks, with_blast, with_crushers,
                         without_traffic)
+from harp.fuel import Fuel
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
 from harp.luck import NORMAL_SHIFTS
@@ -138,6 +141,21 @@ class DispatchRequest(Limits):
     margin_loads: float = Field(MARGIN_LOADS, allow_inf_nan=False, description="Truckloads of imbalance that are allowed. Assumed.")
 
 
+class PricesRequest(Limits):
+    """US dollars. Anything left out keeps its usual price. The prices and their sources are in harp/data/cost.json."""
+    fuel_per_l: float | None = Field(None, allow_inf_nan=False)
+    driver_per_h: float | None = Field(None, allow_inf_nan=False)
+    tyre_price: float | None = Field(None, allow_inf_nan=False, description="One tyre. A truck has 6.")
+    tyre_life_h: float | None = Field(None, allow_inf_nan=False, description="Leave out for a range.")
+    repairs_per_h: float | None = Field(None, allow_inf_nan=False, description="Leave out for a range. Assumed.")
+    truck_price: float | None = Field(None, allow_inf_nan=False)
+    truck_resale: float | None = Field(None, allow_inf_nan=False)
+    truck_life_h: float | None = Field(None, allow_inf_nan=False)
+    hours_a_year: float | None = Field(None, allow_inf_nan=False)
+    interest_percent: float | None = Field(None, allow_inf_nan=False, description="With insurance.")
+    shovel_per_h: float | None = Field(None, allow_inf_nan=False, description="One shovel with its operator. Assumed.")
+
+
 class FleetRequest(DriveRequest):
     """A shift. The limits are in harp/fleet.py."""
     hauls: list[HaulRequest] = Field(min_length=1, max_length=MOST_HAULS)
@@ -149,6 +167,7 @@ class FleetRequest(DriveRequest):
     blast: BlastRequest | None = None
     rockfalls: RockfallsRequest | None = None
     dispatch: DispatchRequest | None = None
+    prices: PricesRequest = Field(default_factory=PricesRequest)
     shifts: int = Field(NORMAL_SHIFTS, description="Random shifts to play. 0: every load and drive takes its planned time.")
     seed: int = Field(1, ge=0, le=1_000_000_000, description="Another number gives other random shifts.")
     show: Literal["typical", "lowest", "highest"] | Annotated[int, Field(ge=0, lt=MOST_SHIFTS)] = Field(
@@ -158,6 +177,10 @@ class FleetRequest(DriveRequest):
 
 class NumbersRequest(FleetRequest):
     shovel: str = Field(description="Try other numbers of trucks here.")
+
+
+class CheapestRequest(FleetRequest):
+    target_t: float | None = Field(None, allow_inf_nan=False, description="Tonnes to move in the shift. Left out: the cheapest tonne counts.")
 
 
 class CheckRequest(Limits):
@@ -347,6 +370,7 @@ class Played:
     """What is kept of one random shift."""
     tonnes: float
     moved_to: dict
+    fuel: Fuel
 
 
 played = OrderedDict()  # what was asked -> [Played]. So showing another shift, or adding a blast, need not play them all again
@@ -355,7 +379,7 @@ remembering = threading.Lock()
 
 
 def play_all(request, truck, hauls, filled, shift, chances, **changes):
-    key = hashlib.sha256(request.model_copy(update={"show": "typical", **changes}).model_dump_json().encode()).digest()
+    key = hashlib.sha256(request.model_copy(update={"show": "typical", "prices": None, **changes}).model_dump_json().encode()).digest()
     results = played.get(key)
     if results is None:
         results = []
@@ -364,7 +388,7 @@ def play_all(request, truck, hauls, filled, shift, chances, **changes):
             moved_to = dict.fromkeys(result.dump_busy_percent, 0.0)
             for h in result.hauls:
                 moved_to[h.haul.dump] += h.tonnes
-            results.append(Played(result.tonnes, moved_to))
+            results.append(Played(result.tonnes, moved_to, result.fuel))
         with remembering:
             played[key] = results
             while len(played) > MOST_PLAYED:
@@ -375,6 +399,7 @@ def play_all(request, truck, hauls, filled, shift, chances, **changes):
 @app.post("/api/fleet")
 def fleet(request: FleetRequest):
     """Simulate a shift, with queues at shovels and dumps and traffic on the roads. Trucks keep their shovel, unless there is dispatch."""
+    prices = asked_prices(request)
     truck, filled, trips, hauls, shift, without, fixed = fleet_plan(request)
     routes = [{"loaded": drive_points(trips[0], h.shovel, h.dump), "empty": drive_points(trips[1], h.dump, h.shovel)}
               for h in hauls]
@@ -405,6 +430,10 @@ def fleet(request: FleetRequest):
                    "mean": round(seen.mean, 1), "low": round(seen.low, 1), "high": round(seen.high, 1)} if request.shifts else None,
         "moved_to": {place: round(tonnes, 1) for place, tonnes in moved_to.items()},  # an average over the random shifts
         "fuel_litres": describe_fuel(result.fuel),
+        # Haulage only, on average over the random shifts.
+        "cost": describe_cost(shift_cost(
+            prices, shift, sum(h.trucks for h in request.hauls), sum(h.trucks for h in hauls), len(hauls), average_fuel(r.fuel for r in results),
+            sum(moved_to.values()), sum(tonnes for place, tonnes in moved_to.items() if trips[0].network.places[place].kind == "crusher"))),
         "dump_busy_percent": {dump: round(busy, 1) for dump, busy in result.dump_busy_percent.items()},
         "crushers": {place: {"rate_t_per_h": c.limits.rate_t_per_h, "hopper_t": c.limits.hopper_t, "crushed_t": round(c.crushed_t, 1),
                              "left_t": round(c.left_t, 1), "busy_percent": round(c.busy_percent, 1)}
@@ -479,11 +508,46 @@ def compare_with_fixed(request: FleetRequest):
     request = request.model_copy(update={"dispatch": request.dispatch or DispatchRequest(), "blast": None})
     if not request.shifts:
         raise PlanError("Let trips vary to compare fixed trucks with dispatch. When every trip takes the same time, there is little to dispatch for.")
+    prices = asked_prices(request)
     truck, filled, _, hauls, shift, _, fixed = fleet_plan(request)
     fair = compare_dispatch(truck, fixed, hauls, filled, shift, lucks(filled, request.shifts, request.seed), request.seed)
     return {"shifts": fair.shifts, "practice": fair.practice, "splits": fair.splits, "shovels": [h.shovel for h in hauls],
             "rows": [{"name": t.name, "trucks": t.trucks, "tonnes": round(t.mean, 1), "ratio": t.ratio and round(t.ratio, 3),
+                      "cost_per_tonne": money(shift_cost(prices, shift, sum(owned(n, shift.availability_percent) for n in t.trucks), sum(t.trucks),
+                                                         len(hauls), t.fuel, t.mean, t.ore).per_tonne()),
                       "better": sum(a > b for a, b in zip(t.tonnes, fair.best.tonnes))} for t in (fair.now, fair.best, *fair.rules)]}
+
+
+@app.post("/api/fleet/cheapest")
+def cheapest_fleet(request: CheapestRequest):
+    """The number of fixed trucks that makes a tonne cheapest, or that moves a target for the least money. Slow."""
+    prices = asked_prices(request)
+    # Rockfalls, blasts and dispatch are left out: a fleet is bought long before.
+    request = request.model_copy(update={"dispatch": None, "blast": None, "rockfalls": None})
+    truck, filled, trips, hauls, shift, *_ = fleet_plan(request)
+    waste = [trips[0].network.places[h.dump].kind != "crusher" for h in hauls]
+    found = cheapest(truck, hauls, filled, shift, prices, waste, lucks(filled, request.shifts, request.seed), request.seed, request.target_t)
+
+    def show(option):
+        return {"trucks": option.trucks, "tonnes": round(option.tonnes, 1), "ratio": option.ratio and round(option.ratio, 3),
+                "cost_per_tonne": money(option.cost.per_tonne()), "total": money(option.cost.total)}
+    return {"shovels": [h.shovel for h in hauls], "target_t": request.target_t, "shifts": found.shifts, "practice": found.practice,
+            "most_t": round(found.most_t, 1), "close": found.close, "close_percent": 100 * SAME,
+            "now": show(found.now), "best": found.best and show(found.best), "rows": [show(row) for row in found.rows]}
+
+
+def asked_prices(request):
+    return Prices(**request.prices.model_dump(exclude_none=True))
+
+
+def money(amount):
+    return amount and {"low": round(amount.low, 4), "middle": round(amount.middle, 4), "high": round(amount.high, 4)}
+
+
+def describe_cost(cost):
+    return {"currency": "USD", "total": money(cost.total), "parts": {name: money(cost.parts[name]) for name in PARTS},
+            "per_tonne": money(cost.per_tonne()), "running_per_tonne": money(cost.per_tonne(RUNNING)), "per_ore_tonne": money(cost.per_ore_tonne),
+            "tonnes": round(cost.tonnes, 1)}
 
 
 def drive_points(trip, start, end):

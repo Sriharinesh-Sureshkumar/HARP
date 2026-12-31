@@ -123,6 +123,7 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   crushers: Record<string, { rate_t_per_h?: number; hopper_t?: number }>;
   blast?: { x: number; y: number; minute: number; clear_m?: number; close_before_min?: number; reopen_after_min?: number };
   rockfalls?: { picked: { road: string; minute: number }[]; number: number; clear_min: number };
+  dispatch?: { rule: DispatchRule; ratio?: number; margin_loads?: number };
   hours?: number;
   availability_percent?: number;
   utilisation_percent?: number;
@@ -132,7 +133,8 @@ export interface FleetSettings extends Omit<TripSettings, "start" | "end"> {
   traffic?: boolean; // false: trucks pass each other freely
 }
 
-export type ShownShift = "typical" | "lowest" | "highest";
+export type ShownShift = "typical" | "lowest" | "highest" | number; // a number keeps the same random shift, from 0
+export type DispatchRule = "soonest" | "queue" | "idle";
 
 export interface CrusherResult {
   rate_t_per_h: number;
@@ -157,6 +159,7 @@ export interface HaulResult {
   shovel_busy_percent: number;
   shovel_wait_seconds: number;
   dump_wait_seconds: number;
+  average_trucks?: number; // with dispatch
   behind_seconds?: number; // lost behind other trucks on the road, for each round trip
 }
 
@@ -184,14 +187,15 @@ export interface FleetResult {
   notes: string[];
   hauls: HaulResult[];
   routes: { loaded: DrivenRoute; empty: DrivenRoute }[]; // for each haul
-  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave, go, ready, drive, tonnes
+  visits: number[][]; // truck, 1 at its shovel or 0 at its dump, arrive, start, leave, go, ready, drive, tonnes, the haul it goes to next, 1 if ore or waste was behind
   random?: RandomShifts | null; // null when every trip takes its planned time
   moved_to?: Record<string, number>; // tonnes to each dump, on average over the random shifts
   late?: Record<string, number[][]>; // drives held up by others: visit number -> [planned, real seconds since it set off]
   tonnes_without_traffic?: number | null;
   blast?: BlastResult | null;
   rockfalls?: RockfallsResult | null;
-  detours?: DrivenRoute[]; // other ways that trucks took round a closed road
+  dispatch?: DispatchResult | null;
+  detours?: DrivenRoute[]; // ways round a closed road, or to another shovel
   by_detour?: Record<string, number>; // visit number -> its place in detours
   blocks?: Record<string, number[][]>; // waits for rock: visit number -> [from, to]
 }
@@ -201,15 +205,44 @@ export interface RandomShifts {
   shifts: number;
   seed: number;
   show: ShownShift;
+  number?: number; // the shift described, from 0
   tonnes: number[];
   mean: number;
   low: number;
   high: number;
 }
 
+/** What dispatch did, on average over the random shifts. */
+export interface DispatchResult {
+  rule: DispatchRule;
+  margin_loads: number;
+  ratio: number | null; // target: tonnes of waste for each tonne of ore
+  moved_ratio: number | null;
+  changed: number; // drives to another shovel than the last one, in the shift shown
+  tonnes_fixed: number | null; // the same trucks, each fixed to its shovel
+}
+
+/** Dispatch against the best fixed split of the same trucks. */
+export interface Comparison {
+  shifts: number;
+  practice: number;
+  splits: number;
+  shovels: string[];
+  rows: { name: "now" | "best" | DispatchRule; trucks: number[]; tonnes: number; ratio: number | null; better: number }[];
+}
+
+/** What a truck did about a rockfall. */
+export interface RockDeed {
+  truck: number;
+  seconds: number;
+  what: "another way" | "waits at stop" | "waits at junction" | "stops on road" | "already past";
+  until: number | null;
+  extra_seconds: number;
+}
+
 /** What rockfalls did in the shift shown, and cost on average. */
 export interface RockfallsResult {
-  falls: { road: string; minute: number; closes_seconds: number; opens_seconds: number; x: number; y: number; height: number }[];
+  falls: { road: string; minute: number; closes_seconds: number; opens_seconds: number; x: number; y: number; height: number; trucks?: RockDeed[] }[];
   clear_min: number;
   rerouted: number; // drives
   waited_trucks: number;
@@ -269,6 +302,8 @@ export const getFleet = (settings: string, signal: AbortSignal) => send<FleetRes
 /** question: what was sent to getFleet. */
 export const getOtherNumbers = (question: string, shovel: string, signal: AbortSignal) =>
   send<OtherNumbers>("/api/fleet/numbers", { ...JSON.parse(question), shovel }, signal);
+
+export const getComparison = (question: string, signal: AbortSignal) => send<Comparison>("/api/fleet/compare", question, signal);
 
 export const checkMap = (map: MineMap, signal: AbortSignal) => send<Warnings>("/api/check", { map }, signal);
 

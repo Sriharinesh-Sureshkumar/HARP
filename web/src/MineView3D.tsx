@@ -393,7 +393,7 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
       if (name) return name.click();
       const frame = canvas.getBoundingClientRect();
       const [x, y] = [event.clientX - frame.left, event.clientY - frame.top];
-      const truck = trucks.current?.pick(stage.camera, canvas, x, y) ?? null;
+      const truck = show.current?.choosingRoad ? null : trucks.current?.pick(stage.camera, canvas, x, y) ?? null;
       if (truck !== null) return show.current?.onPick(truck);
       const road = roadAt(stage, latest.current.mine, (p) => toWorld(p, centre), x, y);
       if (road) latest.current.onRoad(road.id);
@@ -795,11 +795,15 @@ function groundDepth({ camera, canvas, world }: Stage, ground: Ground, centre: C
   return away === null ? null : away * sight.dot(camera.getWorldDirection(new THREE.Vector3()));
 }
 
-/** The road drawn closest to a spot on the screen, and how far in front of the viewer it is. Null when none is near. */
+/**
+ * The road drawn closest to a spot on the screen, and how far in front of the viewer it is. Null when none is near.
+ * Close up, its whole width counts, not only the line along its middle.
+ */
 function roadAt(stage: Stage, mine: MineMap, place: (point: Point) => Spot3, x: number, y: number, reach = CLICK_PX): { id: string; depth: number } | null {
   const { camera, canvas, world } = stage;
   const at = new THREE.Vector3();
   const forward = camera.getWorldDirection(new THREE.Vector3());
+  const metre = canvas.clientHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); // pixels for 1 m, seen from 1 m away
   let best: { id: string; gap: number; depth: number } | null = null;
   for (const road of mine.roads) {
     let last: [number, number, number] | null = null;
@@ -814,7 +818,8 @@ function roadAt(stage: Stage, mine: MineMap, place: (point: Point) => Spot3, x: 
         const square = dx * dx + dy * dy;
         const t = square ? Math.max(0, Math.min(1, ((x - last[0]) * dx + (y - last[1]) * dy) / square)) : 0;
         const gap = Math.hypot(last[0] + dx * t - x, last[1] + dy * t - y);
-        if (gap <= reach && (!best || gap < best.gap)) best = { id: road.id, gap, depth: last[2] + (now[2] - last[2]) * t };
+        const away = last[2] + (now[2] - last[2]) * t;
+        if (gap <= Math.max(reach, (metre * widthOf(road)) / 2 / away) && (!best || gap < best.gap)) best = { id: road.id, gap, depth: away };
       }
       last = now;
     }

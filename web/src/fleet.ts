@@ -2,9 +2,10 @@
 
 import blastData from "../../harp/data/blast.json";
 import crusherData from "../../harp/data/crusher.json";
+import dispatchData from "../../harp/data/dispatch.json";
 import rockfallData from "../../harp/data/rockfall.json";
 import variationData from "../../harp/data/variation.json";
-import type { FleetSettings, MineMap, ShownShift } from "./api";
+import type { DispatchRule, FleetSettings, MineMap, ShownShift } from "./api";
 import { placeName } from "./format";
 
 export interface FleetText {
@@ -16,6 +17,7 @@ export interface FleetText {
   utilisation: string;
   blast: BlastText;
   rocks: RocksText;
+  dispatch: DispatchText;
   luck: LuckText;
   traffic: boolean; // false: trucks pass each other freely
 }
@@ -26,6 +28,15 @@ export interface RocksText {
   clear: string;
   picked: { road: string; minute: string }[]; // on roads the user chose
 }
+
+export interface DispatchText {
+  on: boolean; // false: every truck keeps its shovel
+  rule: DispatchRule;
+  ratio: string; // tonnes of waste for each tonne of ore. "": what the fixed trucks move
+  margin: string; // truckloads
+}
+
+export const MARGIN = String(dispatchData.margin_loads.value);
 
 export const ROCKS = { number: rockfallData.number.value, clear: rockfallData.clear_min.value, minute: 240, most: 5 };
 
@@ -60,6 +71,7 @@ export const dumps = (mine: MineMap) =>
 export const EMPTY: FleetText = { hauls: {}, spots: {}, crushers: {}, hours: "", availability: "", utilisation: "",
   blast: { on: false, place: "", spot: null, minute: "", clear: "", before: "", after: "" },
   rocks: { random: false, number: "", clear: "", picked: [] },
+  dispatch: { on: false, rule: "soonest", ratio: "", margin: "" },
   luck: { on: true, shifts: "", seed: 1, show: "typical" }, traffic: true };
 
 /** Where the blast is: a spot, a place, or else the first shovel. */
@@ -89,7 +101,7 @@ export function haulOf(text: FleetText, mine: MineMap, shovel: string) {
   return { dump: typed && dumps(mine).includes(typed.dump) ? typed.dump : normalDump(mine, shovel), trucks: typed?.trucks ?? TRUCKS };
 }
 
-type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
+type FleetPart = Pick<FleetSettings, "hauls" | "dump_spots" | "crushers" | "blast" | "rockfalls" | "dispatch" | "hours" | "availability_percent" | "utilisation_percent" | "shifts" | "seed" | "show" | "traffic">;
 
 /** What to send, or a sentence that says what to correct. A shovel with 0 trucks is left out. */
 export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
@@ -158,6 +170,15 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
       picked: picked.map(({ road, minute }) => ({ road, minute: Number(minute.trim() || ROCKS.minute) })) };
     if (![wanted.clear_min, ...wanted.picked.map((fall) => fall.minute)].every(Number.isFinite)) return "The rockfall boxes must hold numbers.";
     part.rockfalls = wanted;
+  }
+  const { dispatch } = text;
+  if (dispatch.on) {
+    if (blast.on) return "Choose a blast or dispatch, not both in one shift. Switch one of them off.";
+    if (hauls.length < 2) return "Dispatch needs trucks at two shovels or more. With one there is nothing to choose.";
+    const wanted: FleetSettings["dispatch"] = { rule: dispatch.rule, margin_loads: Number(dispatch.margin.trim() || MARGIN) };
+    if (dispatch.ratio.trim()) wanted.ratio = Number(dispatch.ratio);
+    if (![wanted.margin_loads, wanted.ratio ?? 0].every(Number.isFinite)) return "The dispatch boxes must hold numbers.";
+    part.dispatch = wanted;
   }
   return part;
 }

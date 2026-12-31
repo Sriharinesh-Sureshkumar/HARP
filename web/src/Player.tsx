@@ -1,26 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 
-import { type BlastPlan, type FallenRock, clockText, hopperAt, isClosed, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
+import { type BlastPlan, type FallenRock, clockText, headingTo, hopperAt, isClosed, queues, SPEEDS, stateAt, type Clock, type FleetShow, type Look, type Looks } from "./playback";
 import { placeName } from "./format";
 import { Assumed, Info } from "./Info";
 
 const REDRAW_MS = 120; // words change this often while playing. Trucks move in every picture
 
+/** Rock dropped by hand: the next click on a road says where, then the server works out what the trucks do. */
+export type Dropping = "choose" | "wait" | null;
+
 /** Draws a component again as the clock runs, but not for every picture. */
-function useClock(clock: Clock): void {
+export function useClock(clock: Clock, wait = REDRAW_MS): void {
   const [, again] = useState(0);
   useEffect(() => {
     let last = 0;
     return clock.listen(() => {
       const now = performance.now();
-      if (clock.playing && now - last < REDRAW_MS) return;
+      if (clock.playing && now - last < wait) return;
       last = now;
       again((n) => n + 1);
     });
   }, [clock]);
 }
 
-export function Player({ show, onShowNames, machines, onMachines, dragline, onDragline }: {
+export function Player({ show, onShowNames, machines, onMachines, dragline, onDragline, dropping, onDropping, room, onRoom }: {
+  dropping: Dropping; onDropping: ((on: boolean) => void) | null; // null when no more rock can be dropped
+  room: boolean; onRoom: (open: boolean) => void; // the control room
   show: FleetShow; onShowNames: (on: boolean) => void; machines: boolean; onMachines: (on: boolean) => void;
   dragline: boolean; onDragline: ((on: boolean) => void) | null; // null on Bingham Canyon
 }) {
@@ -79,10 +84,17 @@ export function Player({ show, onShowNames, machines, onMachines, dragline, onDr
           Dragline
         </label>
       )}
+      {onDropping && (
+        <button className="quiet-button drop" aria-pressed={dropping === "choose"} disabled={dropping === "wait"} onClick={() => onDropping(dropping !== "choose")}>
+          {dropping === "choose" ? "Cancel rock" : "Drop rock now"}
+        </button>
+      )}
+      <button className="quiet-button" aria-expanded={room} onClick={() => onRoom(!room)}>{room ? "Close control room" : "Control room"}</button>
       <Info about="the moving trucks">
         <p>A dot with a white centre is an empty truck. Zoom in on the 3D view to see trucks at true size. Click a truck to follow it.</p>
         <p>Times come from the simulation. The gaps between queued trucks are only for drawing, and some mines drive on the left.</p>
-        <p>Trucks do not slow each other down, so they can pass through each other. In a real mine they queue on the road too.</p>
+        <p>Trucks do not overtake and keep a safe gap, unless you let them pass freely under Traffic.</p>
+        <p>“Drop rock now” lets a rock fall on any road at this moment, so you can see what every truck does. It is a pretend event.</p>
         <p>Shovels load in time with the simulation, one bucket for each pass. Drills, dozers, the grader and the water truck are only for show: they change no result.</p>
         <p>The crusher runs while its hopper holds rock, as in the simulation. What follows is a drawing of the steps in a copper plant, not a real layout.</p>
         <p>Mills grind the ore with water. In flotation tanks, bubbles lift the copper minerals off. A thickener and filters take the water out. The dark powder left is concentrate.</p>
@@ -91,6 +103,7 @@ export function Player({ show, onShowNames, machines, onMachines, dragline, onDr
           ? <p>A dragline strips soft cover off flat coal seams. It is only for show too.</p>
           : <p>Bingham Canyon's real plant is at Copperton. Ore reaches it on a conveyor, through a tunnel about 3 miles long. The plant is drawn beside the crusher here so that you can see the steps.</p>}
       </Info>
+      {dropping && <span className="blast-note closed" role="status">{dropping === "choose" ? "Click the road where the rock falls" : "Working out what every truck does…"}</span>}
       {blast && <span className={clock.time > blast.closes && clock.time < blast.opens ? "blast-note closed" : "blast-note"} role="status">{blastWords(blast, clock.time)}</span>}
       {shut.length > 0 && <span className="blast-note closed" role="status">{rockWords(shut, clock.time)}</span>}
       <Assumed things={["trucks keep right", "the space between queued trucks"]} />
@@ -119,11 +132,10 @@ export function TruckCard({ show, onLook }: { show: FleetShow; onLook: (truck: s
   const truck = playback.trucks[picked];
   if (!truck) return null;
   const { doing, kmh, fill, trips, tonnes } = stateAt(truck, clock.time, playback.timing);
-  const haul = playback.hauls[truck.haul]!;
   return (
     <aside className="details truck-card" aria-label="Followed truck">
       <h2><i className="swatch" style={{ background: show.colours[picked] }} />{show.names[picked]}</h2>
-      <p>{placeName(haul.shovel)} to {placeName(haul.dump).toLowerCase()}</p>
+      <p>At or going to: {placeName(headingTo(truck, clock.time)).toLowerCase()}</p>
       <dl>
         <div><dt>Now</dt><dd>{doing}</dd></div>
         <div><dt>Speed</dt><dd>{Math.round(kmh)} km/h</dd></div>
@@ -166,7 +178,7 @@ export function TruckList({ show, looks, onLook, onReset }: {
         {Object.keys(looks).length > 0 && <button className="quiet-button" onClick={onReset}>Use the normal names and colours</button>}
       </details>
       <Info about="truck names and colours">
-        The letter is the truck's shovel: A for the first one on the map. Trucks of one shovel share a colour until you change
+        The letter is the shovel where the truck starts the shift: A for the first one on the map. Trucks of one shovel share a colour until you change
         it. Your names and colours are kept in this browser only.
       </Info>
     </div>

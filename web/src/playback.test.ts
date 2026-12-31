@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FleetResult, MineMap } from "./api";
-import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, hopperAt, isClosed, laneOf, letter, lookOf, queues, stateAt } from "./playback";
+import { buildPlayback, Clock, clockText, closedOff, countUpTo, drivenAt, headingTo, hopperAt, isClosed, laneOf, letter, lookOf, movedBy, queues, stateAt } from "./playback";
 import { ruleWidth } from "./width";
 
 // A straight road 1,000 m east. Loaded trucks take 100 s and empty trucks 50 s.
@@ -208,5 +208,31 @@ describe("rockfalls", () => {
   it("knows when the road is closed and which way it runs", () => {
     expect(rocky.rockfalls[0]).toMatchObject({ east: 1, north: 0 });
     expect([59, 60, 129, 130].map((time) => isClosed(rocky.rockfalls[0]!, time))).toEqual([false, true, true, false]);
+  });
+});
+
+describe("dispatch", () => {
+  // Two shovels at the ends of the road. Truck 0 starts at s, tips at d and is sent to t, which is at x = 300.
+  const mine2 = { ...mine, places: [...mine.places, { id: "t", kind: "shovel", junction: "c" }] } as MineMap;
+  const toT = { roads: [{ id: "r", forward: false }], points: [[1000, 0, 100, 0, 0, 72], [300, 0, 30, 700, 35, 72]] };
+  const fromT = { roads, points: [[300, 0, 30, 0, 0, 36], [1000, 0, 100, 700, 70, 36]] };
+  const sent = buildPlayback({
+    ...result, hauls: [{ shovel: "s", dump: "d", working: 1 }, { shovel: "t", dump: "d", working: 1 }], dispatch: { rule: "soonest" },
+    routes: [result.routes[0], { loaded: fromT, empty: toT }],
+    visits: [[0, 1, 0, 0, 50, 50, 10, 100, 80, 0, 0], [0, 0, 150, 150, 180, 180, 160, 35, 80, 1, 1], [0, 1, 215, 215, 265, 265, 225, 70, 80, 1, 0]],
+    detours: [toT], by_detour: { 1: 0 },
+  } as unknown as FleetResult, mine2, {});
+  const truck = sent.trucks[0]!;
+  it("drives to the shovel it was sent to, and is loaded there", () => {
+    expect(stateAt(truck, 214.9, sent.timing).x).toBeCloseTo(302, 0);
+    expect(stateAt(truck, 240, sent.timing)).toMatchObject({ doing: "loading" });
+    expect(stateAt(truck, 240, sent.timing).x).toBeCloseTo(300);
+    expect(stateAt(truck, 300, sent.timing).x).toBeCloseTo(650);
+    expect(sent.stops.get("t")!.arrive).toEqual([215]);
+  });
+  it("says where it is going and what was moved", () => {
+    expect([10, 100, 170, 190, 300].map((time) => headingTo(truck, time))).toEqual(["s", "d", "d", "t", "d"]);
+    expect([179, 180].map((time) => movedBy(sent, time).get("d"))).toEqual([0, 80]);
+    expect(truck.visits.map((visit) => visit.steered)).toEqual([false, true, false]);
   });
 });

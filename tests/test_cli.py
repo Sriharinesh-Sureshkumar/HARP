@@ -132,3 +132,13 @@ def test_fleet_with_rockfalls(capsys):
     assert out.count("Rock on road") == 2 and "are assumed" in out
     code, _, err = run(capsys, *ask, "--rockfall", "nowhere", 240)
     assert code and "no road called 'nowhere'" in err
+
+
+def test_fleet_with_dispatch(capsys):
+    ask = ("fleet", "--haul", "shovel_east", "crusher", 3, "--haul", "shovel_south_high", "waste_dump_north_east", 3,
+           "--shifts", 2, "--hours", 3)
+    _, out, _ = run(capsys, *ask, "--dispatch", "--strip-ratio", 0.5, "--compare")
+    assert "Dispatch rule: soonest" in out and "Target: 0.50 t of waste" in out and "worked here on average" in out
+    assert "Fixed, best split" in out and "Dispatch, idle" in out
+    code, _, err = run(capsys, *ask, "--compare")
+    assert code and "need --dispatch" in err

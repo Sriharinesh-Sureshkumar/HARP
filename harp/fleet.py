@@ -17,6 +17,8 @@ never shown emptier than it is.
 
 Rockfalls close roads (harp/rockfall.py). At a junction a truck then waits or takes another way.
 
+With dispatch (harp/dispatch.py), a truck is told its next shovel when it has tipped. Otherwise it keeps its own.
+
 A planned blast closes some ground for a while. Trucks wait at their last stop until their next drive
 is safe. If a truck would still be caught at a stop inside the closed ground, or in a queue that
 reaches into it, the shift is played again with that truck held back one drive earlier.
@@ -30,9 +32,10 @@ from importlib.resources import files
 
 from harp.blast import APART_S, Closure, close_for
 from harp.compare import PlanError, find_place, quickest
+from harp.dispatch import Board, Dispatch
 from harp.fuel import Fuel, fuel_used
 from harp.luck import AVERAGE_DRIVE, BUCKET, PLANNED, SLOWEST_DRIVE, Luck
-from harp.rockfall import Plan, RockPlan, Rocks
+from harp.rockfall import Plan, RockPlan, Rocks, rock_events
 from harp.traffic import Drive, Traffic, join, way_for
 
 # Limits, chosen by us to catch typing mistakes and to keep one run short.
@@ -54,7 +57,7 @@ class Haul:
     """The trucks of one shovel and the round trip they drive."""
     shovel: str
     dump: str
-    trucks: int  # working, not broken down
+    trucks: int  # working, not broken down. With dispatch: those that start the shift here
     loaded_seconds: float
     empty_seconds: float
     loaded_fuel: Fuel = Fuel(0, 0, 0)
@@ -81,6 +84,8 @@ class Visit:
     way: Drive | None = field(default=None, compare=False, repr=False)
     plan: Plan | None = field(default=None, compare=False, repr=False)  # the drive it made, when rock closed its usual way
     blocks: tuple = ()  # (from, to) of its waits for rock, at the stop and on the road
+    to: int = 0  # the haul whose shovel or dump it drives to next. Only dispatch makes it another one
+    steered: bool = False  # dispatch chose it because ore or waste was behind
 
 
 CRUSHER = json.loads(files("harp").joinpath("data", "crusher.json").read_text(encoding="utf-8"))
@@ -112,6 +117,7 @@ class Shift:
     crushers: dict = field(default_factory=dict)  # place -> Crusher. Other dumps take any amount
     closure: Closure | None = None  # the ground a blast closes, and when
     rocks: RockPlan | None = None
+    dispatch: Dispatch | None = None
 
     def __post_init__(self):
         for name, value, most in (("Shift length (hours)", self.hours, MOST_HOURS),
@@ -147,6 +153,7 @@ class HaulResult:
     waiting_percent: float  # of the trucks' working time
     fuel: Fuel
     behind_seconds: float  # lost behind other trucks on the road, on average for each round trip
+    average_trucks: float  # with dispatch, how many worked here on average
 
 
 @dataclass(frozen=True)
@@ -163,6 +170,7 @@ class RockResult:
     rerouted: int  # drives that took another way
     waited_trucks: int
     waited_seconds: float  # added up. Trucks stuck behind a waiting one are not in it
+    events: tuple = ()  # what each truck did about each rockfall
 
 
 @dataclass(frozen=True)
@@ -267,17 +275,19 @@ def with_blast(shift, blast, hauls, trips):
     """The same shift, with a blast. trips: the loaded and the empty Trips that planned the hauls."""
     if shift.rocks:
         raise PlanError("Plan a blast or rockfalls, but not both in one shift.")
+    if shift.dispatch:
+        raise PlanError("Use dispatch or a blast, but not both in one shift.")
     loaded, empty = trips
     routes = [(loaded.profile(quickest(loaded, h.shovel, h.dump)[0]), empty.profile(quickest(empty, h.dump, h.shovel)[0]))
               for h in hauls]
     return replace(shift, closure=close_for(blast, hauls, routes, shift.seconds))
 
 
-def simulate(hauls, load, seconds, spots=None, crushers=None, closure=None, luck=None, rocks=None):
+def simulate(hauls, load, seconds, spots=None, crushers=None, closure=None, luck=None, rocks=None, dispatch=None):
     """Every visit, in the order the trucks arrive. All trucks start empty at their shovel."""
     spots, crushers = spots or {}, crushers or {}
     if not closure:
-        return play(hauls, load, seconds, spots, crushers, None, {}, luck, rocks)
+        return play(hauls, load, seconds, spots, crushers, None, {}, luck, rocks, dispatch)
     # {(truck, number of its visit): part}. The drive after that visit may not reach that part of the drive, "end" or
     # "area", before the area opens.
     held = {}
@@ -345,7 +355,7 @@ def first_late(visits, closure):
     return None
 
 
-def play(hauls, load, seconds, spots, crushers, closure, held, luck=None, rocks=None):
+def play(hauls, load, seconds, spots, crushers, closure, held, luck=None, rocks=None, dispatch=None):
     """One run of the shift. simulate() says what the arguments are."""
     for place, crusher in crushers.items():
         fullest = load.payload_t * (1 + BUCKET if luck else 1)
@@ -357,7 +367,10 @@ def play(hauls, load, seconds, spots, crushers, closure, held, luck=None, rocks=
     if len(hauls) * seconds / at_shovel > MOST_LOADS:
         raise PlanError("The loading time is too short for a shift this long. Use a shorter shift.")
 
-    owner = [i for i, haul in enumerate(hauls) for _ in range(haul.trucks)]  # truck number -> haul
+    home = [i for i, haul in enumerate(hauls) for _ in range(haul.trucks)]  # truck number -> haul at the start
+    owner = list(home)  # and now
+    board = Board(dispatch, hauls, load) if dispatch else None
+    slower = AVERAGE_DRIVE if luck else 1.0
     place_in_haul = [k for haul in hauls for k in range(haul.trucks)]
     carried = [0.0] * len(owner)
     free = {haul.shovel: [0.0] for haul in hauls}  # when each spot is next free
@@ -365,13 +378,54 @@ def play(hauls, load, seconds, spots, crushers, closure, held, luck=None, rocks=
     events = [(0.0, truck, True) for truck in range(len(owner))]  # (arrival, truck, at its shovel)
     visits, numbers = [], [0] * len(owner)
     traffic, driving = Traffic(not hauls[0].loaded_way, rocks), {}  # truck -> its Drive
-    last_go = {}  # (haul, at its shovel) -> when the last truck that waited to take that road drove off
+    tipped = {}  # truck -> (its visit, its luck), until it is told where to go
+    last_go = {}  # (haul, at its shovel, next haul) -> when the last truck that waited to take that road drove off
+
+    def set_off(i, go, chance):
+        """Visit i is done, and its truck drives on from "go"."""
+        v = visits[i]
+        haul, truck, loading = hauls[v.haul], v.truck, v.at_shovel
+        back = dispatch.backs[v.haul][v.to] if dispatch and not loading else None
+        plan = None
+        if rocks:
+            usual = rocks.detours.usual(v.haul, loading, v.to)
+            plan, until = rocks.choose(usual, 0, go)
+            if plan is not usual or until:
+                rocks.note(truck, go, usual, 0, plan, until)
+            if until:
+                road = v.haul, loading, v.to
+                go = last_go[road] = max(until, last_go.get(road, 0) + APART_S)
+        drive = (back.seconds if back else haul.loaded_seconds if loading else haul.empty_seconds) * chance.drive
+        visits[i] = v = replace(v, go=go, drive=drive)
+        roads = plan.way if plan else () if traffic.free else back.way if back else haul.loaded_way if loading else haul.empty_way
+        if roads:
+            driving[truck] = Drive(roads, chance.drive, truck, go, plan=plan)
+            visits[i] = replace(v, way=driving[truck])
+            heappush(events, (go, truck, ON_ROAD))
+        else:
+            heappush(events, (go + drive, truck, not loading))
+
     while events:
         arrive, truck, loading = heappop(events)
+        if loading == TIPPED:
+            i, chance = tipped.pop(truck)
+
+            def reach(to):
+                if not rocks:
+                    return arrive + dispatch.backs[visits[i].haul][to].seconds * slower
+                plan, until = rocks.choose(rocks.detours.usual(visits[i].haul, False, to), 0, arrive)
+                return max(arrive, until or 0) + plan.seconds * slower
+            owner[truck], steered = board.choose(truck, arrive, reach)
+            visits[i] = replace(visits[i], to=owner[truck], steered=steered)
+            set_off(i, arrive, chance)
+            continue
         if loading == ON_ROAD:
             one = driving[truck]
             if rocks:
-                one.plan, until = rocks.choose(one.plan, len(one.passed), arrive)
+                before = one.plan
+                one.plan, until = rocks.choose(before, len(one.passed), arrive)
+                if one.plan is not before or until:
+                    rocks.note(truck, arrive, before, len(one.passed), one.plan, until)
                 one.way = one.plan.way
                 if until:
                     one.waits.append((arrive, until))
@@ -387,8 +441,8 @@ def play(hauls, load, seconds, spots, crushers, closure, held, luck=None, rocks=
         place, moving, serving, planned = (
             (haul.shovel, load.to_load_seconds, load.load_seconds, haul.loaded_seconds) if loading
             else (haul.dump, load.to_dump_seconds, load.dump_seconds, haul.empty_seconds))
-        chance = luck.at(haul.shovel, place_in_haul[truck], numbers[truck]) if luck else PLANNED
-        moving, serving, drive = moving * chance.place, serving * chance.serve, planned * chance.drive
+        chance = luck.at(hauls[home[truck]].shovel, place_in_haul[truck], numbers[truck]) if luck else PLANNED
+        moving, serving = moving * chance.place, serving * chance.serve
         if loading:
             carried[truck] = load.payload_t * chance.payload
         tonnes = carried[truck]
@@ -410,28 +464,22 @@ def play(hauls, load, seconds, spots, crushers, closure, held, luck=None, rocks=
             if not way.from_inside:  # nobody waits inside. first_caught() sees to those
                 go = closure.go(way.inside, go)
             if go > leave:  # any later start is safe too, because the area has opened by the time it gets there
-                road = owner[truck], loading
+                road = owner[truck], loading, owner[truck]
                 go = last_go[road] = max(go, last_go.get(road, 0) + closure.apart_s)
-        plan = None
-        if rocks:
-            plan, until = rocks.choose(rocks.detours.usual(owner[truck], loading), 0, go)
-            if until:
-                road = owner[truck], loading
-                go = last_go[road] = max(until, last_go.get(road, 0) + APART_S)
         numbers[truck] += 1
-        visits.append(Visit(truck, owner[truck], loading, arrive, start, leave, go, ready, drive, tonnes))
-        roads = plan.way if plan else haul.loaded_way if loading else haul.empty_way
-        if roads:
-            driving[truck] = Drive(roads, chance.drive, truck, go, plan=plan)
-            visits[-1] = replace(visits[-1], way=driving[truck])
-            heappush(events, (go, truck, ON_ROAD))
+        visits.append(Visit(truck, owner[truck], loading, arrive, start, leave, go, ready, 0.0, tonnes, to=owner[truck]))
+        if board and loading:
+            board.arrived(owner[truck], truck, start, leave)
+        if board and not loading:
+            tipped[truck] = len(visits) - 1, chance
+            heappush(events, (leave, truck, TIPPED))
         else:
-            heappush(events, (go + drive, truck, not loading))
+            set_off(len(visits) - 1, go, chance)
     traffic.check()
-    return [with_delay(v, rocks and rocks.detours.usual(v.haul, v.at_shovel)) if v.way else v for v in visits]
+    return [with_delay(v, rocks and rocks.detours.usual(v.haul, v.at_shovel, v.to)) if v.way else v for v in visits]
 
 
-ON_ROAD = 2  # an event that is not an arrival at a shovel (True) or a dump (False)
+ON_ROAD, TIPPED = 2, 3  # events that are not an arrival at a shovel (True) or a dump (False)
 
 
 def with_delay(visit, usual=None):
@@ -463,7 +511,7 @@ def run(truck, hauls, load, shift, luck=None):
     """Simulate a shift and add everything up. Nothing after the end is counted."""
     end = shift.seconds
     rocks = Rocks(shift.rocks.falls(luck, end), shift.rocks.detours) if shift.rocks else None
-    visits = simulate(hauls, load, end, shift.spots, shift.crushers, shift.closure, luck, rocks)
+    visits = simulate(hauls, load, end, shift.spots, shift.crushers, shift.closure, luck, rocks, shift.dispatch)
     results = []
     dump_busy = {haul.dump: 0.0 for haul in hauls}
     for i, haul in enumerate(hauls):
@@ -480,17 +528,20 @@ def run(truck, hauls, load, shift, luck=None):
             busy[v.at_shovel] += min(v.leave, end) - min(v.start, end)
             if v.drive:
                 share = min(max(end - v.go, 0) / v.drive, 1)
-                if v.plan:
-                    another += share * v.plan.seconds
-                    fuel += v.plan.fuel * share
+                other = v.plan or shift.dispatch and not v.at_shovel and shift.dispatch.backs[v.haul][v.to]
+                if other:
+                    another += share * other.seconds
+                    fuel += other.fuel * share
                 else:
                     driven[v.at_shovel] += share * (haul.loaded_seconds if v.at_shovel else haul.empty_seconds)
+        # Every moment of a truck belongs to the haul of its last visit.
+        worked = math.fsum(min(v.go + v.drive, end) - v.arrive for v in mine) if shift.dispatch else haul.trucks * end
         done = [v.tonnes for v in mine if not v.at_shovel and v.leave <= end + 1e-6]
         trips, tonnes = len(done), math.fsum(done)
         dump_busy[haul.dump] += busy[False]
         round_trip = (haul.loaded_seconds + haul.empty_seconds) * (AVERAGE_DRIVE if luck else 1) + load.fixed_seconds
         balanced = round_trip / (load.to_load_seconds + load.load_seconds)
-        fuel += fuel_used(truck, haul.trucks * end - driven[True] - driven[False] - another, 0)  # idling when not driving
+        fuel += fuel_used(truck, worked - driven[True] - driven[False] - another, 0)  # idling when not driving
         for loaded, seconds, litres in ((True, haul.loaded_seconds, haul.loaded_fuel),
                                         (False, haul.empty_seconds, haul.empty_fuel)):
             if seconds:
@@ -499,10 +550,10 @@ def run(truck, hauls, load, shift, luck=None):
         arrivals = {side: sum(v.at_shovel == side for v in mine) or 1 for side in (True, False)}
         results.append(HaulResult(
             haul=haul, trips=trips, tonnes=tonnes, solid_m3=tonnes / load.payload_t * load.solid_m3,
-            match_factor=haul.trucks / balanced, balanced_trucks=balanced, round_trip_seconds=round_trip,
+            match_factor=worked / end / balanced, average_trucks=worked / end, balanced_trucks=balanced, round_trip_seconds=round_trip,
             shovel_busy_percent=100 * busy[True] / end,
             shovel_wait_seconds=wait[True] / arrivals[True], dump_wait_seconds=wait[False] / arrivals[False],
-            waiting_percent=100 * (wait[True] + wait[False] + held) / (haul.trucks * end), fuel=fuel,
+            waiting_percent=100 * (wait[True] + wait[False] + held) / (worked or 1), fuel=fuel,
             behind_seconds=2 * math.fsum(behind) / (len(behind) or 1)))
     percent = {dump: 100 * busy / end / shift.spots.get(dump, 1) for dump, busy in dump_busy.items()}
     # Only loads that count as moved, so that moved = crushed + left in the hopper.
@@ -518,7 +569,7 @@ def run(truck, hauls, load, shift, luck=None):
             waits[v.truck] = waits.get(v.truck, 0) + min(v.go, end) - v.leave
     return FleetResult(tuple(results), percent, tuple(visits), crushers, len(waits), sum(waits.values()),
                        rocks and RockResult(rocks.falls, sum(v.plan is not None and v.go < end for v in visits),
-                                            len(stopped), sum(stopped.values())))
+                                            len(stopped), sum(stopped.values()), rock_events(rocks, visits)))
 
 
 def clipped(blocks, end):
@@ -568,7 +619,7 @@ class Row:
 def try_trucks(truck, hauls, load, shift, index, chances=(None,)):
     """A Row for each of several numbers of trucks at one shovel. The other shovels keep theirs."""
     here = hauls[index]
-    balanced = run(truck, [here], load, replace(shift, closure=None, rocks=None, crushers={}), chances[0]).hauls[0].balanced_trucks
+    balanced = run(truck, [here], load, replace(shift, closure=None, rocks=None, dispatch=None, crushers={}), chances[0]).hauls[0].balanced_trucks
     most = min(MOST_TRUCKS, max(here.trucks, math.ceil(1.25 * balanced)))
     step = math.ceil(most / ROWS)
     rows = []

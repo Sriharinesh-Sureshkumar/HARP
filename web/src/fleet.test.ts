@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { MineMap, Place } from "./api";
 import { EMPTY, normalCrusher, readFleet, SPOT } from "./fleet";
+import { deedWords } from "./ControlRoom";
+import { compareWords } from "./FleetPanel";
 
 const place = (id: string, kind: Place["kind"]): Place => ({ id, kind, junction: "j" });
 const mine: MineMap = {
@@ -91,4 +93,29 @@ describe("rockfalls", () => {
     expect(ask({ random: true, number: "1.5" })).toMatch(/whole number/);
     expect(ask({ random: true, clear: "soon" })).toMatch(/must hold numbers/);
   });
+});
+
+describe("dispatch", () => {
+  const ask = (change: Partial<typeof EMPTY.dispatch>, more = {}) => readFleet({ ...EMPTY, ...more, dispatch: { ...EMPTY.dispatch, on: true, ...change } }, mine);
+  it("is off until asked for", () => {
+    expect(readFleet(EMPTY, mine)).not.toHaveProperty("dispatch");
+    expect(ask({})).toMatchObject({ dispatch: { rule: "soonest", margin_loads: 2 } });
+    expect(ask({ rule: "idle", ratio: "0.5", margin: "0" })).toMatchObject({ dispatch: { rule: "idle", ratio: 0.5, margin_loads: 0 } });
+  });
+  it("explains what to correct", () => {
+    expect(ask({ ratio: "lots" })).toMatch(/must hold numbers/);
+    expect(ask({}, { blast: { ...EMPTY.blast, on: true } })).toMatch(/not both/);
+    expect(ask({}, { hauls: { a: { dump: "crusher", trucks: "0" } } })).toMatch(/two shovels/);
+  });
+  it("says plainly when it loses", () => {
+    expect(compareWords(23299, 23614, 0, 30)).toBe("Dispatch moved 315 t (1.3%) less than the best fixed split. It moved more in 0 of 30 shifts.");
+    expect(compareWords(110, 100, 9, 10)).toMatch(/10 t \(10.0%\) more/);
+    expect(compareWords(35461, 35480, 12, 30)).toMatch(/about the same/);
+  });
+});
+
+it("says what a truck did about a rockfall", () => {
+  const deed = { truck: 0, seconds: 0, until: null, extra_seconds: 0 };
+  expect(deedWords({ ...deed, what: "another way", extra_seconds: 190 })).toBe("takes another way, 3 min longer");
+  expect(deedWords({ ...deed, what: "stops on road", until: 18000 })).toBe("stops on the road at a safe distance until 05:00");
 });

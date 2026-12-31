@@ -84,8 +84,11 @@ class Plan:
 class Detours:
     """The usual drives, and other ways round closed roads. Every answer is kept, so later shifts are quick."""
 
-    def __init__(self, trips, hauls):
+    def __init__(self, trips, hauls, across=False):
+        """across: with dispatch, a truck may drive from any dump to any shovel."""
         self.trips = trips  # (loaded, empty)
+        self.backs = {(a, b): quickest(trips[1], h.dump, to.shovel)[0].legs
+                      for a, h in enumerate(hauls) for b, to in enumerate(hauls) if across and a != b}
         self.ends = [(find_place(trips[0].network, h.shovel).junction, find_place(trips[0].network, h.dump).junction)
                      for h in hauls]
         self.routes = [(quickest(trips[0], h.shovel, h.dump)[0], quickest(trips[1], h.dump, h.shovel)[0]) for h in hauls]
@@ -100,7 +103,10 @@ class Detours:
             self.plans[key] = Plan(loaded, legs, way_for(trip, route), route.seconds, trip.fuel(route), end)
         return self.plans[key]
 
-    def usual(self, haul, loaded):
+    def usual(self, haul, loaded, to=None):
+        """The drive when no road is closed. to: the haul whose shovel an empty truck goes to, if not its own."""
+        if not loaded and to is not None and to != haul:
+            return self.plan(False, self.backs[haul, to], self.ends[to][0])
         return self.plan(loaded, self.routes[haul][0 if loaded else 1].legs, self.ends[haul][1 if loaded else 0])
 
     def round(self, plan, driven, closed):
@@ -159,7 +165,7 @@ class RockPlan:
 
     @property
     def roads(self):
-        """The roads that the trucks normally use."""
+        """The roads that the trucks normally use. With dispatch they are the same, so that both get the same rockfalls."""
         return sorted({leg.road for pair in self.detours.routes for route in pair for leg in route.legs})
 
 
@@ -194,6 +200,38 @@ def random_falls(pick, number, clear_min, roads, network, seconds):
     return [Rockfall(id, pick.uniform(0, seconds / 60), clear_min, pick.uniform(a, b)) for id, a, b, _ in chosen]
 
 
+@dataclass(frozen=True)
+class RockEvent:
+    """What one truck did about one rockfall."""
+    fall: int  # its place in the list of rockfalls
+    seconds: float  # when
+    truck: int
+    what: str  # "another way", "waits at stop", "waits at junction", "stops on road" or "already past"
+    until: float | None = None
+    extra_seconds: float = 0.0  # how much longer the other way takes, on an empty road
+
+
+def rock_events(rocks, visits):
+    """Every decision, and the trucks that were on the road when the rock fell, in order of time."""
+    if not rocks:
+        return ()
+    found = list(rocks.events)
+    for v in visits:
+        for passed in v.way.passed if v.way else ():
+            (road, _), = passed.stretch.road
+            for fall in rocks.by_road.get(road, ()):
+                number = rocks.falls.index(fall)
+                stops = [block for block in passed.blocks if fall.closes <= block[0] < fall.opens]
+                found += [RockEvent(number, start, v.truck, "stops on road", until) for start, until in stops]
+                if not stops and passed.start < fall.closes < passed.end:
+                    point = next(i for i, times in rocks.holds(passed.stretch).items() if (fall.closes, fall.opens) in times)
+                    if passed.at(point) < fall.closes:
+                        found.append(RockEvent(number, fall.closes, v.truck, "already past"))
+                    else:  # behind another truck that stopped
+                        found.append(RockEvent(number, fall.closes, v.truck, "stops on road", fall.opens))
+    return tuple(sorted(found, key=lambda event: (event.seconds, event.truck)))
+
+
 class Rocks:
     """The rockfalls of one shift, for the trucks that drive in it."""
 
@@ -202,6 +240,17 @@ class Rocks:
         for fall in falls:
             self.by_road.setdefault(fall.road, []).append(fall)
         self._holds = {}
+        self.events = []
+
+    def note(self, truck, now, old, driven, new, until):
+        """Remember a decision that choose() made."""
+        road = next(leg.road for leg in old.legs[driven:] if leg.road in self.closed(now))
+        fall = max((f for f in self.by_road[road] if f.closes <= now < f.opens), key=lambda f: f.opens)
+        if until:
+            self.events.append(RockEvent(self.falls.index(fall), now, truck, "waits at junction" if driven else "waits at stop", until=until))
+        else:
+            self.events.append(RockEvent(self.falls.index(fall), now, truck, "another way",
+                                         extra_seconds=new.takes(driven) - old.takes(driven)))
 
     def closed(self, now):
         """{road: when it opens}, for the roads closed at this moment."""
@@ -258,4 +307,4 @@ def with_rockfalls(shift, hauls, trips, picked=(), number=0, clear_min=NORMAL_CL
                             f"{shift.seconds / 60:g} minutes are worked.")
     if not picked and not number:
         return shift
-    return replace(shift, rocks=RockPlan(Detours(trips, hauls), tuple(picked), int(number), clear_min, seed))
+    return replace(shift, rocks=RockPlan(Detours(trips, hauls, bool(shift.dispatch)), tuple(picked), int(number), clear_min, seed))

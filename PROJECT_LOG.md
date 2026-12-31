@@ -1806,3 +1806,75 @@ terminal only.
 `npm run build`: succeeded.
 
 **Next:** dispatch, comparing fixed trucks with sending each truck where it waits least.
+
+## 2026-12-31: Task 31, dispatch, a control room and rockfall notes
+
+**Task:** let a dispatcher choose each truck's next shovel, and measure honestly whether that beats fixed trucks. Also
+let the user drop rock at the moment shown, and explain in a note what every truck does about a rockfall.
+
+**Options and choices (owner's picks)**
+
+| Question | Options | Choice and reason |
+|---|---|---|
+| Which shovel next? | A: shortest queue. B: where loading starts soonest, drive and queue together. C: the shovel that runs idle first | B is the normal rule, because the shovels are far apart. A and C are kept to compare |
+| Ore and waste? | A: balance first, with a target. B: ignore it | A. Otherwise the near ore shovel would take trucks from waste |
+| Compare with what? | A: the split typed in. B: an equal split. C: the best fixed split | C. Beating a poor split proves little |
+| Where to show it? | A: a drawer under the map. B: a separate page | A. Trucks and tables are seen together |
+| Owner's additions | "Drop rock now", and a note for every rockfall, random ones too | Added |
+
+**How it works**
+- A truck is told its next shovel when it has tipped, and keeps that order.
+- The target is tonnes of waste for each tonne of ore (the stripping ratio). It starts at what the fixed trucks move.
+  Dispatch acts when the balance is off by more than 2 truckloads (assumed, changeable).
+- The dispatcher uses average times only. It never sees the random times that the simulator has drawn.
+- Fixed and dispatched trucks get the same random numbers and the same random rockfalls.
+- The comparison picks the best fixed split on 6 practice shifts, then scores everything on 30 other shifts.
+- "Drop rock now" keeps the same random shift, so everything before the rock stays the same.
+
+**Measured (Bingham Canyon, 8 hours, 30 scoring shifts, seed 1). Change is against the best fixed split**
+
+| Trucks asked for | Best fixed split | Moved | Dispatch, loads soonest | Shifts won |
+|---|---|---|---|---|
+| 10, 10, 10 | 12, 7, 11 | 23,614 t | 23,299 t (-1.3%) | 0 of 30 |
+| 5, 5, 5 | 9, 1, 5 | 13,360 t | 12,802 t (-4.2%) | |
+| 14, 14, 14 | 12, 15, 15 | 30,703 t | 29,629 t (-3.5%) | |
+| 20, 20, 20 | 14, 25, 21 | 35,480 t | 35,461 t (about the same) | 12 of 30 |
+| 20, 5, 5 | 12, 11, 7 | 23,255 t | 22,283 t (-4.2%) | |
+
+- **Dispatch did not beat the best fixed split in any of these.** A second seed for 10, 10, 10 gave -1.4%, 1 of 30.
+- It does rescue a bad split: 20, 5, 5 as typed moved 18,829 t, and dispatch moved 18% more.
+- For 10, 10, 10 the other rules did worse: shortest queue -6.7%, shovel idle first -10.6%.
+- Likely reason: the rule serves one truck at a time and crowds the near shovel. In one test the mean wait at shovel
+  east rose from 127 s to 343 s while the other shovels stood idle more.
+- With rockfalls (20 shifts), dispatch against fixed trucks starting from the same split: -0.9% to +0.6% from 10, 10, 10
+  and -3.0% to -1.2% from 12, 7, 11. So no clear gain there either.
+- A version with a target share for each shovel was tried. It did not win, so it was not added.
+
+**Problems and fixes**
+- While choosing a road for the rock, a click near a truck picked the truck. Trucks now ignore those clicks.
+- In 3D close up, only the thin middle line of a road could be clicked. Now its whole width can.
+- One API test never saw a truck change shovel, because its small fleet stayed within the 2 truckloads allowed. The
+  test now allows none.
+
+**Known limits**
+- Dispatch cannot be used with a blast.
+- It moves slightly less waste than its target (0.40 for 0.42 with 10, 10, 10). A load counts when the truck is sent,
+  and waste trips are longer.
+- It does not look at whether the road after the shovel is closed.
+- The best split is chosen without knowing about rockfalls. It was the best on practice shifts, not proven the best.
+- The comparison took about 25 to 75 s on one computer, and may be much slower on a free server.
+- None of this has been checked against a real mine.
+
+**Checks:** in the browser: dispatch, the comparison, the control room, rock dropped by hand on the map and in 3D, a
+random rockfall's note, the example map (it has one shovel, so dispatch is refused with a reason), and a phone-sized
+screen.
+
+**Files:** added `harp/dispatch.py`, `harp/fair.py`, `harp/data/dispatch.json`, `tests/test_dispatch.py`,
+`web/src/ControlRoom.tsx`. Changed `harp/fleet.py`, `harp/rockfall.py`, `harp/cli.py`, `api/main.py`, `README.md`,
+`tests/test_api.py`, `tests/test_cli.py`, and in `web/src`: `App.tsx`, `FleetPanel.tsx`, `MineView3D.tsx`, `Player.tsx`,
+`api.ts`, `fleet.ts`, `fleet.test.ts`, `playback.ts`, `playback.test.ts`, `styles.css`, `trucks2d.ts`.
+
+**Commands and results:** `python -m pytest -q`: 815 passed, 1 expected failure (road 2). `npm test`: 185 passed.
+`npm run build`: succeeded.
+
+**Next:** cost per tonne.

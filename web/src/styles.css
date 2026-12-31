@@ -159,6 +159,46 @@ summary { cursor: pointer; min-height: 1.75rem; }
 .one-way, .key-one-way { border: 5px solid transparent; border-left: 9px solid var(--ink); border-right: 0; }
 .key-one-way { margin: 0 0.5rem; }
 
+/* The map, with the control room under it. */
+.map-side { display: grid; grid-template-rows: 1fr auto; min-width: 0; min-height: 0; }
+.control-room { display: grid; gap: 0.4rem; height: 17rem; grid-template-rows: auto 1fr; padding: 0.6rem 1rem; background: var(--sheet); border-top: 1px solid var(--ink); font-size: 0.85rem; }
+.control-room > header { display: flex; justify-content: space-between; align-items: center; }
+.control-room h2 { font-size: 1rem; font-weight: 600; }
+.control-room h3 { margin: 0 0 0.2rem; font-size: 0.9rem; font-weight: 600; }
+.control-columns { display: grid; grid-template-columns: 1.5fr 1fr 1.3fr; gap: 1.5rem; min-height: 0; }
+.control-columns > div { min-width: 0; min-height: 0; overflow-y: auto; }
+.control-room table { width: 100%; margin-top: 0.3rem; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.control-room th, .control-room td { padding: 0.1rem 0.5rem 0.1rem 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; }
+.control-room thead th { color: var(--soft-ink); }
+.control-room .now > * { background: #fdeebc; }
+.control-room .late { color: var(--red); }
+.control-room .quiet-button { min-height: 1.5rem; padding: 0; white-space: nowrap; }
+.control-room dl { margin: 0 0 0.6rem; font-variant-numeric: tabular-nums; }
+.control-room dl > div { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); }
+.control-room dt { color: var(--soft-ink); }
+.control-room dd { margin: 0; }
+.control-room ul, .rock-note ul { list-style: none; }
+.control-room li { display: grid; grid-template-columns: 2.8rem 1fr; }
+.control-room li.event { color: var(--red); font-weight: 600; }
+.control-room time, .rock-note time { color: var(--soft-ink); font-variant-numeric: tabular-nums; }
+.ore { background: var(--yellow); }
+.waste { background: #8a7a63; }
+.mix { position: relative; height: 0.9rem; margin-bottom: 0.4rem; background: #8a7a63; }
+.mix i { display: block; height: 100%; background: var(--yellow); }
+.mix b { position: absolute; top: -0.2rem; bottom: -0.2rem; width: 3px; margin-left: -1.5px; background: var(--ink); }
+
+/* What happened when rock fell. */
+.rock-notes { position: absolute; right: 3.6rem; top: 11.4rem; z-index: 1001; display: grid; gap: 0.5rem; width: 20rem; max-height: calc(100% - 12.4rem); overflow-y: auto; }
+.rock-note { display: grid; gap: 0.3rem; padding: 0.7rem 0.9rem; background: var(--sheet); border: 1px solid var(--ink); border-top: 6px solid var(--red); border-radius: 4px; font-size: 0.85rem; }
+.rock-note h2 { font-size: 1rem; font-weight: 600; }
+.rock-note ul { max-height: 11rem; overflow-y: auto; border-block: 1px solid var(--line); }
+.rock-note li { display: grid; grid-template-columns: 2.6rem 3.4rem 1fr; align-items: baseline; }
+.rock-note .quiet-button { min-height: 1.6rem; padding: 0; }
+.load-facts .main-button { justify-self: start; }
+.load-facts .wraps { white-space: normal !important; }
+.load-facts td { white-space: nowrap; }
+.load-facts table:has(.wraps) { font-size: 0.8rem; }
+
 .map-area { position: relative; min-width: 0; min-height: 0; isolation: isolate; }
 .map { position: absolute; inset: 0; background: var(--ground); font: inherit; }
 .leaflet-container .leaflet-control-attribution { background: rgb(246 248 247 / 0.9); font-size: 0.75rem; }
@@ -234,6 +274,7 @@ button.place { padding: 0 0 8px; background: none; border: 0; line-height: inher
 .player .choices span { min-height: 2.1rem; }
 .player .tick { display: flex; gap: 0.4rem; }
 .player .assumed { flex-basis: 100%; font-size: 0.8rem; }
+.player > .quiet-button { min-height: 2.1rem; }
 .blast-note { font-weight: 600; }
 .blast-note.closed { padding: 0.1rem 0.5rem; background: var(--red); border-radius: 3px; color: #fff; }
 .player ~ .details { top: 9.8rem; }
@@ -253,7 +294,13 @@ button.place { padding: 0 0 8px; background: none; border: 0; line-height: inher
   .page { grid-template-columns: 1fr; grid-template-rows: 58dvh auto; height: auto; }
   .page:has(.player) { grid-template-rows: 88dvh auto; }
   .in-3d:has(.player) .legend { display: none; }
-  .map-area { order: -1; }
+  .map-side { order: -1; }
+  .page:has(.control-room) { grid-template-rows: auto auto; }
+  .page:has(.control-room) .map-side { grid-template-rows: 88dvh auto; }
+  .control-room { height: auto; }
+  .control-columns { grid-template-columns: 1fr; gap: 1rem; }
+  .control-columns > div { max-height: 18rem; }
+  .rock-notes { left: 0.5rem; right: 0.5rem; top: auto; bottom: 0.5rem; width: auto; max-height: 40%; }
   .panel { border-right: 0; border-top: 1px solid var(--line); overflow: visible; }
   /* Too crowded for every name. The dots stay, and tapping one shows its name. */
   .place:not(.place-used) span { display: none; }

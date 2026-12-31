@@ -10,10 +10,13 @@ harp check my_mine.json              look for mistakes in a map
 import argparse
 import math
 import sys
+from dataclasses import replace
 
 from harp import checker
 from harp.blast import Blast
 from harp.compare import DRIVING, PlanError, compare, fill, find_place, prepare, usual_load
+from harp.dispatch import MARGIN_LOADS, RULES, with_dispatch
+from harp.fair import compare_dispatch, fixed_ratio
 from harp.fleet import (MOST_SHIFTS, TABLE_SHIFTS, Crusher, Shift, lucks, plan_hauls, run_many, summary, try_trucks, with_blast,
                         with_crushers, without_traffic)
 from harp.fuel import fuel_used
@@ -111,6 +114,15 @@ def build_parser():
                        help="random rockfalls in each shift, on the roads the trucks use. Normally none. Not a prediction")
     fleet.add_argument("--rockfall-clear", type=positive, default=NORMAL_CLEAR_MIN, metavar="MINUTES",
                        help=f"how long a road stays closed. Normally {NORMAL_CLEAR_MIN} (assumed)")
+    fleet.add_argument("--dispatch", nargs="?", const=RULES[0], choices=RULES, metavar="RULE",
+                       help="tell each truck its next shovel when it has tipped: soonest (where loading starts first, the normal rule), "
+                            "queue (the shortest wait there) or idle (the shovel that runs out of trucks first)")
+    fleet.add_argument("--strip-ratio", type=float, metavar="WASTE_PER_ORE",
+                       help="with --dispatch: tonnes of waste for each tonne of ore. Without it: what the fixed trucks move")
+    fleet.add_argument("--margin", type=float, default=MARGIN_LOADS, metavar="LOADS",
+                       help=f"with --dispatch: truckloads of imbalance that are allowed. Normally {MARGIN_LOADS} (assumed)")
+    fleet.add_argument("--compare", action="store_true",
+                       help="with --dispatch: also compare with the best fixed split of the trucks. Takes a minute or more")
     fleet.add_argument("--crusher", nargs=3, action="append", default=[], metavar=("PLACE", "T_PER_HOUR", "HOPPER_T"),
                        help=f"a crusher's limit and the tonnes its hopper holds. "
                             f"Normally the map's own limit or {Crusher.rate_t_per_h:g}, and {Crusher.hopper_t:g}")
@@ -232,9 +244,19 @@ def show_fleet(options):
     wanted = [(shovel, dump, whole(trucks, "The trucks")) for shovel, dump, trucks in options.haul]
     hauls = plan_hauls(loaded, empty, wanted, shift)
     shift = with_crushers(shift, network, hauls, limits)
+    if not options.dispatch and (options.compare or options.strip_ratio is not None):
+        raise PlanError("--compare and --strip-ratio need --dispatch.")
+    fixed = hauls
+    if options.dispatch:
+        shift, hauls = with_dispatch(shift, hauls, (loaded, empty), options.dispatch, None, options.margin)
     if options.no_traffic:
-        hauls = without_traffic(hauls)
+        hauls, fixed = without_traffic(hauls), without_traffic(fixed)
     chances = lucks(filled, options.shifts, options.seed)
+    if options.dispatch:
+        ratio = options.strip_ratio
+        if ratio is None and shift.dispatch.both:
+            ratio = fixed_ratio(truck, fixed, filled, shift, chances)
+        shift = replace(shift, dispatch=replace(shift.dispatch, ratio=ratio))
     without = run_many(truck, hauls, filled, shift, chances)
     if options.blast:
         shift = with_blast(shift, planned_blast(options, network), hauls, (loaded, empty))
@@ -254,7 +276,9 @@ def show_fleet(options):
         print(f"\n{options.shifts} random shifts: {seen.mean:,.0f} t on average. 8 in 10 moved {seen.low:,.0f} to {seen.high:,.0f} t")
         print("Everything below is the shift closest to the average")
     for i, ((_, _, trucks), h) in enumerate(zip(wanted, result.hauls)):
-        print(f"\n{h.haul.shovel} to {h.haul.dump}, {h.haul.trucks} of {trucks} trucks working")
+        print(f"\n{h.haul.shovel} to {h.haul.dump}, {h.haul.trucks} of {trucks} trucks {'start here' if options.dispatch else 'working'}")
+        if options.dispatch:
+            print(f"  {'Trucks':<21}{h.average_trucks:.1f} worked here on average")
         print(f"  {'Moved':<21}{h.tonnes:,.0f} t in {h.trips} trips, {h.solid_m3:,.0f} m3 solid")
         print(f"  {'Round trip':<21}{h.round_trip_seconds / 60:.1f} min without waiting, {h.haul.metres / 1000:.2f} km")
         print(f"  {'Match factor':<21}{h.match_factor:.2f}. {h.balanced_trucks:.1f} trucks would give 1")
@@ -263,6 +287,8 @@ def show_fleet(options):
         if not options.no_traffic:
             print(f"  {'Behind other trucks':<21}{h.behind_seconds / 60:.1f} min for each round trip")
         print(f"  {'Fuel':<21}{h.fuel.middle:,.0f} L ({h.fuel.low:,.0f} to {h.fuel.high:,.0f})")
+        if options.dispatch:  # the trucks do not belong to a shovel
+            continue
         print("  Trucks   Tonnes, whole fleet   Shovel busy   Time waiting")
         for row in try_trucks(truck, hauls, filled, shift, i, chances):
             print(f"  {row.trucks:>6}   {row.tonnes:>19,.0f}   {row.shovel_busy_percent:>10.0f}%   {row.waiting_percent:>11.0f}%"
@@ -276,6 +302,8 @@ def show_fleet(options):
     for place, c in result.crushers.items():
         print(f"  {place}: crushed {c.crushed_t:,.0f} t, working {c.busy_percent:.0f}% of the time, {c.left_t:,.0f} t left in "
               f"the hopper\n    Limit {c.limits.rate_t_per_h:,g} t/h, with a hopper of {c.limits.hopper_t:,g} t")
+    if options.dispatch:
+        show_dispatch(options, shift, result, truck, fixed, hauls, filled, chances)
     if options.blast:
         print(f"  Blast at {options.blast[0]}, {float(options.blast[1]):g} min into the shift: closed for "
               f"{options.blast_before + options.blast_after:g} min, {options.blast_clear:g} m around it\n"
@@ -292,6 +320,23 @@ def show_fleet(options):
     if shift.availability_percent == shift.utilisation_percent == 100:
         print("  Note: a best case. No breakdowns and no breaks, unless you set --availability and --utilisation.")
     print(f"\n{'Trucks pass each other freely here.' if options.no_traffic else 'Trucks do not overtake, and keep a gap they can stop in.'}\n{WARNING}")
+
+
+def show_dispatch(options, shift, result, truck, fixed, hauls, filled, chances):
+    target = shift.dispatch.ratio
+    changed = sum(v.to != v.haul and v.go < shift.seconds for v in result.visits)
+    print(f"  Dispatch rule: {options.dispatch}. {changed} drives went to another shovel than the last one")
+    if target is not None:
+        ore, waste = (sum(h.tonnes for h, w in zip(result.hauls, shift.dispatch.waste) if w == kind) for kind in (False, True))
+        print(f"    Target: {target:.2f} t of waste for each tonne of ore. Moved: {waste / ore if ore else math.inf:.2f}")
+    if options.compare:
+        fair = compare_dispatch(truck, fixed, hauls, filled, shift, chances, options.seed)
+        names = {"now": "Fixed, as asked", "best": "Fixed, best split"}
+        print(f"  Compared on {fair.shifts} shifts. The best of {fair.splits:,} splits was chosen on {fair.practice} other shifts")
+        print("                        Trucks at the start    Tonnes   Waste per ore")
+        for t in (fair.now, fair.best, *fair.rules):
+            ratio = "-" if t.ratio is None else f"{t.ratio:.2f}"
+            print(f"    {names.get(t.name, f'Dispatch, {t.name}'):<18}  {'/'.join(map(str, t.trucks)):>19}   {t.mean:>7,.0f}   {ratio:>13}")
 
 
 def line(name, metres, seconds, fuel):

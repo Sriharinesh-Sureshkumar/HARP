@@ -189,6 +189,7 @@ export function addTruckDots(map: L.Map, show: () => FleetShow): { draw: () => v
   let from = [0, 0];
   const down = (event: PointerEvent) => { from = [event.clientX, event.clientY]; };
   const click = (event: MouseEvent) => {
+    if (show().choosingRoad) return;
     if ((event.target as Element).closest(".leaflet-control") || Math.hypot(event.clientX - from[0]!, event.clientY - from[1]!) > 5) return;
     const frame = box.getBoundingClientRect();
     const [x, y] = [event.clientX - frame.left, event.clientY - frame.top];

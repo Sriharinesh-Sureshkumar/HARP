@@ -5,7 +5,7 @@
 // the road, and trucks keep to one side of a two-way road.
 
 import truckData from "../../harp/data/cat_777.json";
-import type { FleetResult, MineMap, Point } from "./api";
+import type { FleetResult, MineMap, Point, RockDeed } from "./api";
 import type { Sites } from "./sites";
 import { ruleWidth, widthOf } from "./width";
 
@@ -15,7 +15,7 @@ const MOVE_UP_S = 8; // assumed: time to roll forward one place in a queue
 const REACH_M = 4; // the truck points from this far behind its middle to this far in front
 
 /** Row numbers in a visit from the server. */
-const [TRUCK, AT_SHOVEL, ARRIVE, START, LEAVE, GO, READY, DRIVE, TONNES] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+const [TRUCK, AT_SHOVEL, ARRIVE, START, LEAVE, GO, READY, DRIVE, TONNES, TO, STEERED] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 /** A route moved to the driving side, with what is needed to look up a time or a distance. */
 export interface Lane {
@@ -65,13 +65,17 @@ interface Visit {
   blocks: number[][]; // [from, to] of its waits for rock
   parked: number; // metres along its next road where it waits until then
   stop: Stop;
+  place: string;
+  nextPlace: string; // where it drives to next
+  next?: Stop;
+  steered: boolean; // dispatch chose that because ore or waste was behind
   order: number; // its place in the stop's lists
 }
 
 export interface Truck {
   id: string; // stays the same when other shovels get more or fewer trucks
   name: string;
-  haul: number;
+  haul: number; // where it starts the shift. Dispatch may send it to others
   visits: Visit[];
   loaded: Lane;
   empty: Lane;
@@ -86,7 +90,10 @@ export interface Playback {
   hauls: { shovel: string; dump: string }[];
   blast: BlastPlan | null;
   rockfalls: FallenRock[];
+  dispatched: boolean;
 }
+
+export type Deed = RockDeed;
 
 export interface FallenRock {
   road: string;
@@ -98,6 +105,7 @@ export interface FallenRock {
   closes: number; // seconds
   opens: number;
   line: number[][]; // the closed road
+  deeds: Deed[]; // what each truck did about it, in order of time
 }
 
 export const isClosed = (fall: { closes: number; opens: number }, time: number) => time >= fall.closes && time < fall.opens;
@@ -221,36 +229,41 @@ export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<
       trucks.push({ id: `${haul.shovel}:${k}`, name: `${letter(Math.max(0, shovels.indexOf(haul.shovel)))}${k}`, haul: h, visits: [], ...lanes[h]! });
   });
   const { to_load_seconds: toLoad, to_dump_seconds: toDump, passes, payload_t: payload } = result.loading;
+  const haulNow = trucks.map((truck) => truck.haul);
   const busyUntil = new Map<Stop, number[]>(); // for each spot
   for (const [number, row] of result.visits.entries()) {
     const truck = trucks[row[TRUCK]!]!;
-    const haul = result.hauls[truck.haul]!;
+    const h = haulNow[row[TRUCK]!]!;
+    const haul = result.hauls[h]!;
+    const to = row[TO] ?? h;
+    haulNow[row[TRUCK]!] = to;
     const atShovel = row[AT_SHOVEL] === 1;
     const place = atShovel ? haul.shovel : haul.dump;
     let stop = stops.get(place);
     if (!stop) stops.set(place, (stop = { arrive: [], start: [], ready: [], leave: [], trucks: [], spots: atShovel ? 1 : spots[place] ?? 1 }));
     const [arrive, start, leave] = [row[ARRIVE]!, row[START]!, row[LEAVE]!];
     const ready = row[READY] ?? start + (atShovel ? toLoad : toDump);
-    const lane = detours[result.by_detour?.[number] ?? -1] ?? (atShovel ? truck.loaded : truck.empty);
+    const lane = detours[result.by_detour?.[number] ?? -1] ?? (atShovel ? lanes[h]!.loaded : lanes[h]!.empty);
     const planned = lane.seconds.at(-1);
     const slow = row[DRIVE] && planned ? row[DRIVE]! / planned : 1;
     const spotsHere = busyUntil.get(stop) ?? Array<number>(stop.spots).fill(-Infinity);
     busyUntil.set(stop, spotsHere);
     const spot = spotsHere.reduce((best, until, n) => (until < spotsHere[best]! ? n : best), 0); // the one that is free first
     spotsHere[spot] = leave;
-    truck.visits.push({ atShovel, arrive, start, ready, leave, go: row[GO] ?? leave, tonnes: row[TONNES] ?? payload, slow, late: result.late?.[number] ?? null, spot, lane, blocks: result.blocks?.[number] ?? [], parked: 0, stop, order: stop.arrive.length });
+    truck.visits.push({ atShovel, arrive, start, ready, leave, go: row[GO] ?? leave, tonnes: row[TONNES] ?? payload, slow, late: result.late?.[number] ?? null, spot, lane, blocks: result.blocks?.[number] ?? [], parked: 0, stop, place, nextPlace: atShovel ? haul.dump : result.hauls[to]!.shovel, steered: row[STEERED] === 1, order: stop.arrive.length });
     stop.arrive.push(arrive);
     stop.start.push(start);
     stop.ready.push(ready);
     stop.leave.push(leave);
     stop.trucks.push(row[TRUCK]!);
   }
+  for (const truck of trucks) for (const visit of truck.visits) visit.next = stops.get(visit.nextPlace);
   // Trucks side by side do not always leave in the order they came. The lists are searched, so they must be sorted.
   const rising = (list: number[]) => list.sort((a, b) => a - b);
   for (const stop of stops.values()) if (stop.spots > 1) [stop.start, stop.leave].forEach(rising);
   const hoppers = new Map<string, Hopper>();
   for (const [place, limits] of Object.entries(result.crushers ?? {})) {
-    const loads = trucks.flatMap((truck) => truck.visits.filter((v) => !v.atShovel && result.hauls[truck.haul]!.dump === place))
+    const loads = trucks.flatMap((truck) => truck.visits.filter((v) => !v.atShovel && v.place === place))
       .sort((a, b) => a.ready - b.ready);
     const landed = loads.map((v) => v.ready);
     const rate = limits.rate_t_per_h / 3600;
@@ -270,10 +283,10 @@ export function buildPlayback(result: FleetResult, mine: MineMap, spots: Record<
       const long = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!);
       if (long && away < least) [east, north, least] = [(b[0]! - a[0]!) / long, (b[1]! - a[1]!) / long, away];
     }
-    return { road: fall.road, x: fall.x, y: fall.y, height: fall.height, east, north, closes: fall.closes_seconds, opens: fall.opens_seconds, line };
+    return { road: fall.road, x: fall.x, y: fall.y, height: fall.height, east, north, closes: fall.closes_seconds, opens: fall.opens_seconds, line, deeds: fall.trucks ?? [] };
   });
   if (blast || rockfalls.length) parkBeside(trucks, blast);
-  return { blast, rockfalls, trucks, seconds: result.worked_hours * 3600, timing: { passes, payload }, stops, hoppers, hauls: result.hauls };
+  return { dispatched: Boolean(result.dispatch), blast, rockfalls, trucks, seconds: result.worked_hours * 3600, timing: { passes, payload }, stops, hoppers, hauls: result.hauls };
 }
 
 const PARKED_CLEAR_M = 10;
@@ -326,15 +339,35 @@ function progress({ late, slow }: Visit, since: number): { planned: number; rate
   return { planned: p0 + (since - r0) * rate, rate, blocked: rate < 0.9 * freest };
 }
 
-export function stateAt(truck: Truck, time: number, timing: Timing): State {
-  const { visits } = truck;
+/** Which visit a truck is at, or has just left. */
+function visitAt({ visits }: Truck, time: number): number {
   let [low, high] = [0, visits.length];
   while (low < high) {
     const middle = (low + high) >> 1;
     if (visits[middle]!.arrive <= time) low = middle + 1;
     else high = middle;
   }
-  const index = Math.max(0, low - 1);
+  return Math.max(0, low - 1);
+}
+
+/** The place where a truck is, or that it drives to. */
+export function headingTo(truck: Truck, time: number): string {
+  const visit = truck.visits[visitAt(truck, time)];
+  return visit ? (time < visit.leave ? visit.place : visit.nextPlace) : "";
+}
+
+/** Tonnes tipped at each dump by now. */
+export function movedBy(playback: Playback, time: number): Map<string, number> {
+  const moved = new Map(playback.hauls.map((haul) => [haul.dump, 0]));
+  for (const truck of playback.trucks)
+    for (const { atShovel, leave, place, tonnes } of truck.visits)
+      if (!atShovel && leave <= time) moved.set(place, moved.get(place)! + tonnes);
+  return moved;
+}
+
+export function stateAt(truck: Truck, time: number, timing: Timing): State {
+  const { visits } = truck;
+  const index = visitAt(truck, time);
   const visit = visits[index];
   const trips = visits.reduce((sum, v, i) => sum + (i <= index && !v.atShovel && v.leave <= time ? 1 : 0), 0);
   if (!visit) return { x: 0, y: 0, height: 0, east: 1, north: 0, climb: 0, kmh: 0, fill: 0, tip: 0, doing: "waiting to load", trips, tonnes: timing.payload };
@@ -352,7 +385,7 @@ export function stateAt(truck: Truck, time: number, timing: Timing): State {
       return { ...placed(lane, visit.parked), kmh: 0, fill: atShovel ? 1 : 0, tip: 0, doing, trips, tonnes };
     }
     // Stop behind the trucks that are already waiting at the other end.
-    const next = nextStop(truck, index);
+    const { next } = visit;
     let free = lane.length;
     if (next && lane.length - metres < QUEUE_GAP_M * 60) {
       const served = countUpTo(next.start, time) - countUpTo(next.leave, time);
@@ -445,12 +478,6 @@ export function diggingAt(stop: Stop, time: number, timing: Timing): Digging {
   return { truck: null, swing: time >= leave ? 1 - smooth(clamp((time - leave) / 8)) : 0, dig: 0, full: false, open: 0 };
 }
 
-/** The stop a truck drives to after a visit. */
-function nextStop(truck: Truck, index: number): Stop | undefined {
-  const after = truck.visits[index + 1] ?? truck.visits[index - 1]; // the last drive goes back to where it came from
-  return after?.stop;
-}
-
 export function placed(lane: Lane, metres: number): Pick<State, "x" | "y" | "height" | "east" | "north" | "climb"> {
   const [back, front] = [spotAt(lane, Math.max(0, metres - REACH_M)), spotAt(lane, Math.min(lane.length, metres + REACH_M))];
   const [dx, dy] = [front[0] - back[0], front[1] - back[1]];
@@ -461,16 +488,7 @@ export function placed(lane: Lane, metres: number): Pick<State, "x" | "y" | "hei
 
 /** Trucks waiting at each shovel and dump. */
 export function queues(playback: Playback, time: number): Map<string, number> {
-  const found = new Map<string, number>();
-  const seen = new Set<Stop>();
-  for (const truck of playback.trucks)
-    for (const visit of truck.visits.slice(0, 2)) {
-      if (seen.has(visit.stop)) continue;
-      seen.add(visit.stop);
-      const { shovel, dump } = playback.hauls[truck.haul]!;
-      found.set(visit.atShovel ? shovel : dump, waitingAt(visit.stop, time));
-    }
-  return found;
+  return new Map([...playback.stops].map(([place, stop]) => [place, waitingAt(stop, time)]));
 }
 
 export const SPEEDS = [1, 10, 60, 300];
@@ -572,4 +590,5 @@ export interface FleetShow {
   showNames: boolean;
   sites: Sites | null; // null when machines are switched off
   onPick: (truck: number) => void;
+  choosingRoad: boolean; // clicks go to roads, not to trucks
 }

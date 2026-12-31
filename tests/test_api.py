@@ -358,3 +358,53 @@ def test_rockfalls_close_roads_and_the_answer_says_what_they_cost():
     both = {**request, "rockfalls": rocks, "blast": {"x": 0, "y": 0, "minute": 240}}
     assert "not both" in problems(client.post("/api/fleet", json=both))
     assert "at most 5" in problems(client.post("/api/fleet", json={**request, "rockfalls": {"number": 9}}))
+
+
+def test_dispatch_sends_trucks_to_other_shovels():
+    hauls = [{"shovel": "shovel_east", "dump": "crusher", "trucks": 3}, {"shovel": "shovel_south_high", "dump": "waste_dump_north_east", "trucks": 3}]
+    request = {"hauls": hauls, "shifts": 2, "hours": 4}
+    plain = client.post("/api/fleet", json=request).json()
+    assert plain["dispatch"] is None and all(row[9] == 0 or row[9] == 1 for row in plain["visits"])
+    data = client.post("/api/fleet", json={**request, "dispatch": {"margin_loads": 0}, "show": plain["random"]["number"]}).json()
+    found = data["dispatch"]
+    waste, ore = plain["moved_to"]["waste_dump_north_east"], plain["moved_to"]["crusher"]
+    assert found["rule"] == "soonest" and found["ratio"] == pytest.approx(waste / ore, abs=1e-3)
+    assert found["tonnes_fixed"] == plain["random"]["mean"] and data["random"]["number"] == plain["random"]["number"]
+    assert sum(h["average_trucks"] for h in data["hauls"]) == pytest.approx(6, abs=0.1)
+    # Follow every truck: each visit is where the last one sent it, and the way there starts and ends at the right places.
+    now, seen = [0, 0, 0, 1, 1, 1], 0
+    for i, row in enumerate(data["visits"]):
+        truck, at_shovel, to = row[0], row[1], row[9]
+        assert to == now[truck] or not at_shovel
+        if to != now[truck]:
+            seen += 1
+            route = data["detours"][data["by_detour"][str(i)]]
+            assert route["points"][0][:2] == data["routes"][now[truck]]["empty"]["points"][0][:2]
+            assert route["points"][-1][:2] == data["routes"][to]["loaded"]["points"][0][:2]
+        now[truck] = to
+    assert seen >= found["changed"] > 0
+    assert "not both" in problems(client.post("/api/fleet", json={**request, "dispatch": {}, "blast": {"x": 0, "y": 0, "minute": 99}}))
+    assert "two shovels" in problems(client.post("/api/fleet", json={**request, "hauls": hauls[:1], "dispatch": {}}))
+    assert "no random shift number 8" in problems(client.post("/api/fleet", json={**request, "show": 7}))
+
+
+def test_a_rockfall_lists_what_each_truck_did():
+    request = {"hauls": [{"shovel": "shovel_south_low", "dump": "crusher", "trucks": 6}], "shifts": 1,
+               "rockfalls": {"picked": [{"road": "r108", "minute": 60}, {"road": "r65", "minute": 250}]}}
+    data = client.post("/api/fleet", json=request).json()
+    for fall in data["rockfalls"]["falls"]:
+        assert fall["trucks"]
+        for event in fall["trucks"]:
+            assert fall["closes_seconds"] <= event["seconds"] < fall["opens_seconds"] and 0 <= event["truck"] < 6
+            assert event["what"] in ("another way", "waits at stop", "waits at junction", "stops on road", "already past")
+            assert (event["until"] is None) == (event["what"] in ("another way", "already past"))
+
+
+def test_compare_with_fixed_trucks():
+    hauls = [{"shovel": "shovel_east", "dump": "crusher", "trucks": 2}, {"shovel": "shovel_south_high", "dump": "waste_dump_north_east", "trucks": 2}]
+    data = client.post("/api/fleet/compare", json={"hauls": hauls, "shifts": 2, "hours": 2}).json()
+    assert [row["name"] for row in data["rows"]] == ["now", "best", "soonest", "queue", "idle"]
+    assert data["splits"] == 3 and data["shifts"] == 2 and data["rows"][0]["trucks"] == [2, 2]
+    assert "Let trips vary" in problems(client.post("/api/fleet/compare", json={"hauls": hauls, "shifts": 0}))
+    many = [{**h, "trucks": 60} for h in hauls]
+    assert "up to 100 trucks" in problems(client.post("/api/fleet/compare", json={"hauls": many, "shifts": 1, "hours": 1}))

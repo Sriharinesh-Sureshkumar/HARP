@@ -14,7 +14,8 @@ import { MineMapView } from "./MineMapView";
 import { OpenMap } from "./OpenMap";
 import { buildPlayback, Clock, colourOf, lookOf, type FleetShow, type Look, type Looks } from "./playback";
 import { planSites, type Leaves } from "./sites";
-import { Player, TruckCard, TruckList } from "./Player";
+import { ControlRoom, RockNotes } from "./ControlRoom";
+import { Player, TruckCard, TruckList, type Dropping } from "./Player";
 import type { GroundLook } from "./groundview";
 import { widthOf } from "./width";
 
@@ -98,6 +99,8 @@ function Planner({ original, opened, onOpen, onBingham }: {
   const [showNames, setShowNames] = useState(false);
   const [machines, setMachines] = useState(true);
   const [dragline, setDragline] = useState(false);
+  const [dropping, setDropping] = useState<Dropping>(null);
+  const [room, setRoom] = useState(false); // the control room is open
   const [picking, setPicking] = useState(false); // the next click on the map says where the blast is
   const [leaves, setLeaves] = useState<Leaves>("belt");
   const bingham = mine.ground === "bingham"; // also an edited copy of it
@@ -231,8 +234,16 @@ function Planner({ original, opened, onOpen, onBingham }: {
   // The moving trucks. A new result keeps the time, so a change can be seen at the same moment.
   const playback = useMemo(() => (shift ? buildPlayback(shift.result, mine, shift.spots) : null), [shift]);
   useEffect(() => {
-    if (!playback) return clock.pause();
+    if (!playback) {
+      setDropping(null);
+      return clock.pause();
+    }
     clock.setEnd(playback.seconds);
+    if (dropping === "wait") {
+      setDropping(null);
+      clock.play(); // go on from the moment the rock falls
+      return;
+    }
     if (clock.time === 0 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) clock.play();
   }, [playback]);
   const routes = useMemo(() => shift?.result.routes.map(({ loaded, empty }, i) => ({
@@ -246,18 +257,35 @@ function Planner({ original, opened, onOpen, onBingham }: {
     const worn = playback.trucks.map((truck) => lookOf(truck, looks, playback.hauls, shovels(mine)));
     return {
       playback, clock, routes, showNames, sites: machines ? sites : null, names: worn.map((look) => look.name), colours: worn.map((look) => look.colour),
+      choosingRoad: dropping === "choose",
       picked: playback.trucks.findIndex((truck) => truck.id === followed),
       onPick: (truck) => {
         setSelection(null);
         setFollowed(playback.trucks[truck]?.id ?? null);
       },
     };
-  }, [playback, routes, looks, followed, showNames, sites, machines]);
+  }, [playback, routes, looks, followed, showNames, sites, machines, dropping]);
   const wear = (next: Looks) => {
     setLooks(next);
     keepLooks(original.name, next);
   };
   const changeLook = (id: string, look: Look) => wear({ ...looks, [id]: { ...looks[id], ...look } });
+
+  const mayDrop = several && !fleetText.blast.on && fleetText.rocks.picked.length < ROCKS.most;
+  /** Rock falls on a road at the moment shown. The same random shift stays on screen, so that only the rock makes a difference. */
+  const dropRock = (road: string) => {
+    if (mine.roads.find((one) => one.id === road)?.blocked || closed.includes(road)) return;
+    const minute = String(Math.floor(clock.time / 6) / 10);
+    const kept = shift?.result.random?.number;
+    setFleetText({
+      ...fleetText, luck: { ...fleetText.luck, show: kept ?? fleetText.luck.show },
+      rocks: { ...fleetText.rocks, picked: [...fleetText.rocks.picked, { road, minute }] },
+    });
+    clock.pause();
+    setSelection(null);
+    setDropping("wait");
+  };
+  const clickRoad = (id: string) => (dropping === "choose" ? dropRock(id) : setSelection({ kind: "road", id }));
 
   const shownPlan = editing || several ? null : plan;
   const [shownStart, shownEnd] = several ? ["", ""] : [start, end];
@@ -376,6 +404,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
 
       </section>
 
+      <div className="map-side">
       <div className={`map-area${in3D ? " in-3d" : ""}`}>
         <fieldset className="choices view-switch">
           <legend className="hidden">View</legend>
@@ -395,7 +424,7 @@ function Planner({ original, opened, onOpen, onBingham }: {
             setFleetText({ ...fleetText, blast: { ...fleetText.blast, on: true, place: SPOT, spot: [x, y] } });
             setPicking(false);
           } : null}
-          onRoad={(id) => setSelection({ kind: "road", id })}
+          onRoad={clickRoad}
           onPlace={(id) => setSelection({ kind: "place", id })} />
         {in3D && (
           <Suspense fallback={<p className="view-message" role="status">Opening the 3D view…</p>}>
@@ -403,23 +432,28 @@ function Planner({ original, opened, onOpen, onBingham }: {
               real={realRoads} onReal={setRealRoads}
               look={ground ?? (realRoads ? "photo" : "none")} onLook={setGround}
               start={shownStart} end={shownEnd} selectedRoad={selectedRoad}
-              onRoad={(id) => setSelection({ kind: "road", id })}
+              onRoad={clickRoad}
               onPlace={(id) => setSelection({ kind: "place", id })} />
           </Suspense>
         )}
         {fleet && <Player show={fleet} onShowNames={setShowNames} machines={machines} onMachines={setMachines}
-          dragline={dragline} onDragline={bingham ? null : setDragline} />}
+          dragline={dragline} onDragline={bingham ? null : setDragline}
+          room={room} onRoom={setRoom} dropping={dropping} onDropping={mayDrop || dropping ? (on) => {
+            setDropping(on ? "choose" : null);
+            setSelection(null);
+            if (on) clock.pause();
+          } : null} />}
+        {fleet && <div hidden={dropping !== null}><RockNotes show={fleet} /></div>}
         {fleet && fleet.picked >= 0 && !selection && <TruckCard show={fleet} onLook={changeLook} />}
         {in3D && editing && <p className="view-hint">To draw or change roads, switch back to the map.</p>}
         <Legend machines={!in3D && Boolean(fleet?.sites)} mine={mine} plan={shownPlan} fleet={shift && routes.map(({ colour }, i) => [shift.result.hauls[i]!.shovel, colour])} heights={!(in3D && realRoads)} />
         {selection && !editing && (
           <Details selection={selection} mine={mine} closed={closed} onToggleRoad={toggleRoad}
-            onRock={several && fleetText.rocks.picked.length < ROCKS.most ? (road) => {
-              setFleetText({ ...fleetText, rocks: { ...fleetText.rocks, picked: [...fleetText.rocks.picked, { road, minute: "" }] } });
-              setSelection(null);
-            } : null}
+            onRock={mayDrop && shift ? dropRock : null}
             onStart={showTrip(setStart)} onEnd={showTrip(setEnd)} onDismiss={() => setSelection(null)} />
         )}
+      </div>
+      {fleet && room && <ControlRoom show={fleet} mine={mine} target={shift?.result.dispatch?.ratio ?? null} onClose={() => setRoom(false)} />}
       </div>
     </div>
   );
@@ -534,7 +568,7 @@ function Details({ selection, mine, closed, onToggleRoad, onRock, onStart, onEnd
           ) : (
             <>
               <button className="main-button" onClick={() => onToggleRoad(road.id)}>{isClosed ? "Open road" : "Close road"}</button>
-              {onRock && !isClosed && <button className="main-button" onClick={() => onRock(road.id)}>Drop rock here</button>}
+              {onRock && !isClosed && <button className="main-button" onClick={() => onRock(road.id)}>Drop rock here now</button>}
             </>
           )}
         </>

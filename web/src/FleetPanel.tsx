@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { getFleet, getOtherNumbers, Problem, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
-import { BLAST, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText, type RocksText } from "./fleet";
+import { getComparison, getFleet, getOtherNumbers, Problem, type Comparison, type DispatchResult, type DispatchRule, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
+import { BLAST, MARGIN, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type FleetText, type RocksText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
 import type { Leaves } from "./sites";
@@ -92,6 +92,7 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
           </Section>
         );
       })}
+      <DispatchBoxes dispatch={text.dispatch} onDispatch={(change) => onText({ ...text, dispatch: { ...text.dispatch, ...change } })} box={box} />
       <Section title="Traffic"
         info={<>
           <p>Trucks do not overtake. Each one keeps the distance it needs to stop, with the driver's reaction time, plus one place in a queue. So it can stop even if the truck ahead stops dead.</p>
@@ -130,20 +131,63 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
             {box("Random shifts", text.luck.shifts, SHIFTS, (shifts) => onText({ ...text, luck: { ...text.luck, shifts } }))}
             <label>
               Show the shift
-              <select value={text.luck.show} onChange={(event) => onText({ ...text, luck: { ...text.luck, show: event.target.value as ShownShift } })}>
+              <select value={text.luck.show} onChange={(event) => onText({ ...text, luck: { ...text.luck, show: /^\d+$/.test(event.target.value) ? Number(event.target.value) : event.target.value as ShownShift } })}>
+                {typeof text.luck.show === "number" && <option value={text.luck.show}>Number {text.luck.show + 1}</option>}
                 <option value="typical">Typical</option>
                 <option value="lowest">Lowest</option>
                 <option value="highest">Highest</option>
               </select>
             </label>
           </div>
-          <button className="quiet-button" onClick={() => onText({ ...text, luck: { ...text.luck, seed: text.luck.seed + 1 } })}>Play other random shifts</button>
+          <button className="quiet-button" onClick={() => onText({ ...text, luck: { ...text.luck, seed: text.luck.seed + 1, show: typeof text.luck.show === "number" ? "typical" : text.luck.show } })}>Play other random shifts</button>
         </>}
       </Section>
       <BlastBoxes mine={mine} blast={text.blast} place={blastPlace(text, mine)} picking={picking} onPicking={onPicking}
         onBlast={(change) => onText({ ...text, blast: { ...text.blast, ...change } })} box={box} />
       <RockBoxes rocks={text.rocks} onRocks={(change) => onText({ ...text, rocks: { ...text.rocks, ...change } })} box={box} />
     </div>
+  );
+}
+
+const RULES: Record<DispatchRule, string> = {
+  soonest: "Loads soonest", queue: "Shortest queue", idle: "Shovel idle first",
+};
+
+function DispatchBoxes({ dispatch, onDispatch, box }: {
+  dispatch: FleetText["dispatch"]; onDispatch: (change: Partial<FleetText["dispatch"]>) => void;
+  box: (label: string, value: string, normal: string, onChange: (value: string) => void) => ReactNode;
+}) {
+  return (
+    <Section title="Dispatch" assumed={[dispatch.on && !dispatch.margin.trim() && `${MARGIN} truckloads out of balance are allowed`]}
+      info={<>
+        <p>With fixed trucks, a truck keeps one shovel all shift. With dispatch, each truck is told its next shovel when it has tipped.</p>
+        <p>First, the balance: if ore or waste is behind its target, only shovels that dig it count. Then the rule picks one of them.</p>
+        <p>“Loads soonest” counts the drive and the queue. “Shortest queue” counts only the wait there. “Shovel idle first” picks the shovel that will run out of trucks first.</p>
+        <p>Ore is what goes to a crusher. Waste for each tonne of ore is called the stripping ratio.</p>
+        <p>The numbers of trucks above say where they start the shift. Dispatch cannot be used with a blast yet.</p>
+      </>}>
+      <fieldset className="choices">
+        <legend>Each truck</legend>
+        {[false, true].map((on) => (
+          <label key={String(on)}>
+            <input type="radio" name="dispatch" checked={dispatch.on === on} onChange={() => onDispatch({ on })} />
+            <span>{on ? "Is dispatched" : "Keeps its shovel"}</span>
+          </label>
+        ))}
+      </fieldset>
+      {dispatch.on && <>
+        <label className="below-pair">
+          Send it where
+          <select value={dispatch.rule} onChange={(event) => onDispatch({ rule: event.target.value as DispatchRule })}>
+            {Object.entries(RULES).map(([rule, words]) => <option key={rule} value={rule}>{words}</option>)}
+          </select>
+        </label>
+        <div className="pair shift">
+          {box("Waste per tonne of ore", dispatch.ratio, "as fixed trucks", (ratio) => onDispatch({ ratio }))}
+          {box("Allowed imbalance (truckloads)", dispatch.margin, MARGIN, (margin) => onDispatch({ margin }))}
+        </div>
+      </>}
+    </Section>
   );
 }
 
@@ -205,7 +249,7 @@ function RockBoxes({ rocks, onRocks, box }: {
         <input type="checkbox" checked={rocks.random} onChange={(event) => onRocks({ random: event.target.checked })} />
         Random rockfalls in each shift
       </label>
-      <p>To choose the road yourself, click it on the map, then “Drop rock here”.</p>
+      <p>To choose the road yourself, press “Drop rock now” above the map, then click a road.</p>
       {rocks.picked.map(({ road, minute }, i) => (
         <div key={i} className="pair fallen">
           {box(`Rock on ${road} after (min)`, minute, String(ROCKS.minute),
@@ -303,6 +347,7 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
             </p>
           </div>
           {[...result.notes, ...result.loading.warnings].map((note) => <p key={note} className="warnings">{readable(note)}</p>)}
+          {result.dispatch && <DispatchFacts key={answered} dispatch={result.dispatch} mean={result.random?.mean ?? result.tonnes} question={answered} random={Boolean(result.random)} />}
           {result.blast && (
             <div className="load-facts">
               <h2>Planned blast</h2>
@@ -341,12 +386,83 @@ export function FleetResults({ mine, text, drive, problem, onResult }: {
               </dl>
             </div>
           ))}
-          {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} question={answered} />)}
+          {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} question={answered} dispatched={Boolean(result.dispatch)} />)}
         </>
       )}
       {busy && <p className="busy">Simulating the shift…</p>}
     </div>
   );
+}
+
+const signed = (value: number) => `${value < 0 ? "−" : "+"}${tonnes(Math.abs(value))}`;
+
+function DispatchFacts({ dispatch, mean, question, random }: { dispatch: DispatchResult; mean: number; question: string; random: boolean }) {
+  return (
+    <div className="load-facts">
+      <h2>Dispatch</h2>
+      <dl>
+        {dispatch.tonnes_fixed !== null && <>
+          <div><dt>The same trucks, fixed</dt><dd>{tonnes(dispatch.tonnes_fixed)}</dd></div>
+          <div><dt>Dispatch moved</dt><dd>{signed(mean - dispatch.tonnes_fixed)}</dd></div>
+        </>}
+        {dispatch.ratio !== null && <>
+          <div><dt>Waste per tonne of ore, target</dt><dd>{dispatch.ratio.toFixed(2)}</dd></div>
+          <div><dt>Moved</dt><dd>{dispatch.moved_ratio?.toFixed(2) ?? "none"}</dd></div>
+        </>}
+        <div><dt>Drives to another shovel</dt><dd>{dispatch.changed}</dd></div>
+      </dl>
+      {random && <Compare question={question} rule={dispatch.rule} />}
+    </div>
+  );
+}
+
+/** Dispatch against the best fixed split. Only when asked, because it plays very many shifts. */
+function Compare({ question, rule }: { question: string; rule: DispatchRule }) {
+  const [asked, setAsked] = useState(false);
+  const [found, setFound] = useState<Comparison | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => {
+    if (!asked) return;
+    const stop = new AbortController();
+    getComparison(question, stop.signal).then(setFound).catch((error: unknown) => {
+      if (stop.signal.aborted) return;
+      setRefused(error instanceof Problem ? error.message : "The planning server did not answer. Try again in a moment.");
+      setAsked(false);
+    });
+    return () => stop.abort();
+  }, [asked]);
+  const names: Record<string, string> = { now: "Fixed, as above", best: "Fixed, best split", ...Object.fromEntries(Object.entries(RULES).map(([id, words]) => [id, `Dispatch: ${words.toLowerCase()}`])) };
+  const row = (name: string) => found!.rows.find((r) => r.name === name)!;
+  return (
+    <>
+      {!found && <button className="main-button" disabled={asked} onClick={() => { setRefused(null); setAsked(true); }}>{asked ? "Comparing…" : "Compare with the best fixed split"}</button>}
+      {asked && !found && <p role="status">Playing hundreds of shifts. This can take a minute or more.</p>}
+      {refused && <p className="problem">{refused}</p>}
+      {found && <>
+        <p role="status">{compareWords(row(rule).tonnes, row("best").tonnes, row(rule).better, found.shifts)}</p>
+        <table>
+          <thead><tr><th scope="col">Trucks</th><th scope="col">Start</th><th scope="col">Moved</th><th scope="col">Waste per ore</th></tr></thead>
+          <tbody>
+            {found.rows.map((r) => (
+              <tr key={r.name} className={r.name === rule ? "now" : undefined}>
+                <th scope="row" className="wraps">{names[r.name]}</th><td>{r.trucks.join("/")}</td><td>{tonnes(r.tonnes)}</td><td>{r.ratio?.toFixed(2) ?? "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p>The best of {found.splits.toLocaleString("en")} splits was chosen on {found.practice} practice shifts. All rows are then scored on the same {found.shifts} other shifts.</p>
+      </>}
+    </>
+  );
+}
+
+/** Says plainly who won, also when that is not dispatch. */
+export function compareWords(dispatch: number, best: number, better: number, shifts: number): string {
+  const percent = (100 * (dispatch - best)) / best;
+  const size = `${tonnes(Math.abs(dispatch - best))} (${Math.abs(percent).toFixed(1)}%)`;
+  const often = `It moved more in ${better} of ${shifts} shifts.`;
+  if (Math.abs(percent) < 0.25) return `Dispatch and the best fixed split moved about the same. ${often}`;
+  return `Dispatch moved ${size} ${percent > 0 ? "more" : "less"} than the best fixed split. ${often}`;
 }
 
 /** One mark for each random shift, from the one that moved the least to the one that moved the most. */
@@ -409,9 +525,9 @@ function OtherTrucks({ haul, question }: { haul: HaulResult; question: string })
   );
 }
 
-function HaulFacts({ haul, busy, question }: { haul: HaulResult; busy: number; question: string }) {
+function HaulFacts({ haul, busy, question, dispatched }: { haul: HaulResult; busy: number; question: string; dispatched: boolean }) {
   const rows = [
-    ["Trucks working", haul.working === haul.trucks ? `${haul.trucks}` : `${haul.working} of ${haul.trucks}`],
+    dispatched ? ["Trucks here, on average", (haul.average_trucks ?? haul.working).toFixed(1)] : ["Trucks working", haul.working === haul.trucks ? `${haul.trucks}` : `${haul.working} of ${haul.trucks}`],
     ["Moved", `${tonnes(haul.tonnes)} in ${haul.trips} trips`],
     ["Match factor", haul.match_factor.toFixed(2)],
     ["Trucks for a match factor of 1", haul.balanced_trucks.toFixed(1)],
@@ -429,7 +545,7 @@ function HaulFacts({ haul, busy, question }: { haul: HaulResult; busy: number; q
         Match factor compares trucks with what the shovel can load. Above 1, trucks queue. Below 1, the shovel waits.
       </Info></h2>
       <dl>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-      <OtherTrucks key={question} haul={haul} question={question} />
+      {!dispatched && <OtherTrucks key={question} haul={haul} question={question} />}
     </div>
   );
 }

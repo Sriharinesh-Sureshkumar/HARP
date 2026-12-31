@@ -97,8 +97,9 @@ Trucks do not overtake. Each one keeps the distance it needs to stop, with the d
 in a queue. At a junction the first truck to arrive goes first. `--no-traffic` lets trucks pass each other freely, to
 show what traffic costs.
 
-A shift can also have pretend rockfalls. On the website, click a road and choose **Drop rock here**, or switch on
-random ones. In the terminal:
+A shift can also have pretend rockfalls. On the website, press **Drop rock now** and click a road, or switch on
+random ones. The rock falls at the time shown, the rest of that shift stays the same, and a note says what each truck
+does. In the terminal:
 
 ```powershell
 .venv\Scripts\harp fleet --haul shovel_south_low crusher 10 --rockfall r64 240 --rockfalls 1
@@ -108,6 +109,22 @@ Rock closes the whole road until it is cleared. At each junction a truck takes a
 quicker. A truck already on the road stops at a safe distance and waits. How often rock falls, and the 60 minutes to
 clear it, are assumed. On Bingham Canyon random rock is likelier below steep ground, from USGS heights. This is a "what
 if" tool. It does not predict real rockfalls. A shift can have a blast or rockfalls, but not both.
+
+With `--dispatch`, a truck does not keep one shovel. When it has tipped, it is told its next one:
+
+```powershell
+.venv\Scripts\harp fleet --haul shovel_east crusher 10 --haul shovel_south_low crusher 10 --haul shovel_south_high waste_dump_north_east 10 --dispatch --compare
+```
+
+If ore or waste is behind its target by more than 2 truckloads (assumed), only shovels that dig it count. Then the truck
+goes where loading can start soonest. `--dispatch queue` and `--dispatch idle` are two other rules. The dispatcher knows
+only average times, not how long the next load will really take.
+
+`--compare` sets dispatch against the best fixed split of the same trucks, on shifts that neither has seen. **Dispatch
+did not win in any setup tried on Bingham Canyon's mapped roads.** With 30 trucks it moved 1.3% less than the best split (12, 7 and
+11 trucks). It did rescue a badly chosen split. Dispatch cannot be used with a blast yet.
+
+On the website, **Control room** shows every truck, the queues, ore against waste, and what just happened.
 
 It is simplified: a queue at a shovel or dump does not block the road, trucks going opposite ways never wait for each
 other, speeding up again costs no extra fuel, and nothing breaks down in the middle of a shift. Real shifts differ more

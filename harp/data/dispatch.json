@@ -1,0 +1,3 @@
+{
+  "margin_loads": {"value": 2, "source": "assumed: how many truckloads ore and waste may be out of balance before the balance decides"}
+}

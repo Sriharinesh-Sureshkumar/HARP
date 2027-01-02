@@ -79,4 +79,8 @@ to the simulator, the map or a price, `tests/test_usual.py` fails. Make them aga
   in **Settings** when it is fixed.
 - **Vercel:** project > **Deployments**, open an older one and make it the production one again.
 
-After the launch, change the branch on both from `build` to `main`.
+After the launch, change the branch on both from `build` to `main`:
+
+- **Vercel:** change **Branch Tracking** before pushing `main`, so that push is deployed.
+- **Render:** after pushing `main`, change the branch on the Blueprint's page, because `render.yaml` names none. Then check that
+  the service's **Settings** show `main` too.

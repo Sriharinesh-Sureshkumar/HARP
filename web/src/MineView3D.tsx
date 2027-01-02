@@ -487,9 +487,10 @@ export default function MineView3D({ mine, own, editing, real, onReal, look: wan
           <button className="quiet-button" onClick={() => lookAll(FROM_SOUTH)}>Reset view</button>
           <button className="quiet-button" onClick={() => lookAll(FROM_ABOVE)}>From above</button>
         </div>
-        {!own && (
+        {(!own || mine.ground === "bingham") && (
           <p>
             Roads © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Heights: USGS 3DEP
+            {look === "photo" && !photoFailed && ". Photo: USDA NAIP, Farm Service Agency"}
           </p>
         )}
       </div>

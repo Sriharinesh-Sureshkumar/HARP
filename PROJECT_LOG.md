@@ -2256,3 +2256,27 @@ server off, the map, route and shift showed; a changed shift waited for the serv
 times after these fixes are also not measured.
 
 **Limits:** one long search holds up everyone behind it. A search that takes more than about 5 minutes would be given up by the browser.
+
+## 2027-01-02: Task 37, launch tidy-up
+
+**Done:** a short README with the live link, a screenshot, measured results and known limits. The long command guide is now
+`docs/GUIDE.md`. Added `docs/CREDITS.md`, the licence texts of the website's libraries, a page icon, a link preview, and a credit
+for the aerial photo in the 3D view (also shown now on an edited copy of Bingham Canyon).
+
+**Licence check**
+- USGS: its data is public domain, and it asks to be credited: https://www.usgs.gov/faqs/are-usgs-reportspublications-copyrighted
+- USDA Farm Service Agency: most of its information is public domain, credit requested, exceptions are labelled:
+  https://www.fsa.usda.gov/help/policies-and-links
+- OpenStreetMap: credit, and share the data under ODbL: https://www.openstreetmap.org/copyright
+- **Open point:** Microsoft's Planetary Computer, where the photo was downloaded, marks its NAIP collection "proprietary":
+  https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip. HARP relies on the agency that made the pictures.
+
+**Problem:** the speed-fix commit of task 36 had not reached GitHub (the push did not arrive), so the online sites still ran the
+version before it. It goes up with this task's push. The real server's times after the fixes are therefore still not measured.
+
+**Files:** `README.md`, new `docs/GUIDE.md`, `docs/CREDITS.md`, `docs/images/harp.jpg`, `web/public/`. Changed `docs/DEPLOY.md`,
+`web/index.html`, `web/src/MineView3D.tsx`.
+
+**Commands and results:** `python -m pytest -q`: 867 passed, 1 expected failure (road 2). `npm test`: 201 passed. `npm run build`: succeeded.
+
+**Next:** push, then merge `build` into `main` and point Render and Vercel at `main`.

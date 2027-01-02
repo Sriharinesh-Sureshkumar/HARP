@@ -2280,3 +2280,29 @@ version before it. It goes up with this task's push. The real server's times aft
 **Commands and results:** `python -m pytest -q`: 867 passed, 1 expected failure (road 2). `npm test`: 201 passed. `npm run build`: succeeded.
 
 **Next:** push, then merge `build` into `main` and point Render and Vercel at `main`.
+
+## 2027-01-02: Launch, and the real server after the fixes
+
+**Done by the owner:** pushed, merged `build` into `main` (both at `b053c08`) and pointed Render and Vercel at `main`.
+GitHub's tests passed. The live website shows the saved shift in under 1 s, with the photo credit, and serves the link preview picture.
+
+**Measured on the real server, changed setups (10 random shifts)**
+
+| Question | Time |
+|---|---|
+| Route | 7 s |
+| Shift | 12 to 25 s |
+| Shift with breakdowns | 68 s |
+| A shift after 3 abandoned ones | 14 s (was 2 min 24 s) |
+| 4 shifts at once | 14, 27, 40 and 53 s, health checks under 1 s |
+| Dispatch comparison | 1 min 43 s |
+| Cheapest fleet | **failed twice:** connection closed after 270 s with no answer |
+
+So Render does pass on that a visitor has gone.
+
+**Problem: the cheapest fleet fails online for changed setups.** The server stayed healthy during the search, so it was not
+restarted. The likely cause is a time limit between the visitor and the server; this is an inference, as no such limit was found
+in Render's documents. Fewer random shifts do not help, because most of the search is on its own practice shifts: on this
+laptop 34 s with 10 and 32 s with 30. Time spent waiting in line counts against the same limit. The README now says so.
+
+**Next:** the owner chooses how to fix it.

@@ -47,6 +47,8 @@ The road comparison is against other software, not real trucks ([the thesis](htt
 - Shovel positions, road widths, road surface, repair costs and several other values are assumed. The website shows them in red.
 - A queue at a shovel or dump does not block the road, and trucks going opposite ways never wait for each other.
 - Online, changed setups play 10 random shifts, not 30, and one long search holds up other visitors.
+- Online, "Find the cheapest fleet" currently works only for the usual setup. For a changed one the connection is cut before the
+  search ends. The `harp` command does it.
 - Bingham Canyon's roads are from 2023, but its 3D ground and photo around the pit are from 2018.
 
 ## Run it yourself

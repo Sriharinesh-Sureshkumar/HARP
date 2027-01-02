@@ -12,7 +12,7 @@ const mine: MineMap = {
   places: [place("crusher", "crusher"), place("a", "shovel"), place("b", "shovel"), place("tip", "dump")],
 };
 
-const luck = { shifts: 30, seed: 1, show: "typical" };
+const luck = { seed: 1, show: "typical" };
 
 it("starts every shovel with example trucks. The last one digs waste", () =>
   expect(readFleet(EMPTY, mine)).toEqual({

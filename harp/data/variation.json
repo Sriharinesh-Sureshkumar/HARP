@@ -17,5 +17,7 @@
     "note": "Assumed: each bucket holds up to 7% more or less than the average one. It is the same width as the 81 to 93% bucket fill in loading.json, which was measured between mines and blasts, not between buckets."
   },
   "shifts": 30,
-  "shifts_note": "Our choice: how many random shifts are normally played."
+  "shifts_note": "Our choice: how many random shifts are normally played.",
+  "online_shifts": 10,
+  "online_shifts_note": "Our choice: the website on a small free server plays fewer, so a changed shift does not take half a minute or more."
 }

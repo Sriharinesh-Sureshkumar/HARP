@@ -59,8 +59,19 @@ Memory is on the service's **Metrics** page on Render.
 
 - The free server sleeps after 15 minutes without visitors and takes about a minute to wake. The website keeps trying.
 - It has a tenth of a processor and 512 MB of memory. Its disk is emptied each time it sleeps.
+- It plays one shift or search at a time. Others wait in line, up to 200 seconds, then are asked to try again.
+- Online, a changed setup plays 10 random shifts, not 30 (`online_shifts` in `harp/data/variation.json`).
 - Render's free plan sends 5 GB a month. The map is 130 KB and a shift about 120 KB.
 - Render deploys a push only after the tests on GitHub have passed, and only if the server's files changed. Vercel deploys every push.
+
+## The saved answers
+
+The website keeps the answers for its usual setup in `web/src/usual`, so they show without waiting for the server. After a change
+to the simulator, the map or a price, `tests/test_usual.py` fails. Make them again (about 2 minutes) and push them:
+
+```powershell
+.venv\Scripts\python tools\save_usual.py
+```
 
 ## Going back
 

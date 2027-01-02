@@ -11,13 +11,15 @@ import json
 import math
 import os
 import threading
-from collections import OrderedDict
+import time
+from collections import OrderedDict, deque
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from importlib.resources import files
 from typing import Annotated, Literal
 
+from anyio import from_thread
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -35,7 +37,7 @@ from harp.cost import PARTS, RUNNING, Prices, average_fuel, owned, shift_cost
 from harp.dispatch import MARGIN_LOADS, RULES, with_dispatch
 from harp.fair import compare_dispatch
 from harp.fleet import (MOST_HAULS, MOST_SHIFTS, TABLE_SHIFTS, Shift, lucks, plan_hauls, run, summary, try_trucks, with_blast, with_crushers,
-                        without_traffic)
+                        still_wanted, without_traffic)
 from harp.fuel import Fuel
 from harp.loader import load_bingham, read_files, read_harp, to_harp
 from harp.loading import Loading, LoadingError
@@ -49,7 +51,11 @@ MAX_BODY_BYTES = 5_000_000  # the Bingham map is under 1 MB
 MAX_POINTS = 30_000  # Bingham has about 10,000
 MAX_KM = 500  # Bingham has under 100
 MAX_PROBLEMS = 50  # listed in one answer
-WAIT_SECONDS = 20  # how long a request may queue before being told the server is busy
+WAIT_SECONDS = 20  # how long a request may wait to plan a route before being told the server is busy
+# Shifts and searches take all of a small server, so they are played one at a time. A browser gives up on an answer after about
+# 5 minutes, so waiting for a turn is cut off well before that.
+TURN_SECONDS = 200
+MOST_WAITING = 8  # for a turn
 
 BINGHAM_TEXT = files("harp").joinpath("data", "bingham.json").read_bytes()
 BINGHAM = load_bingham()
@@ -60,11 +66,17 @@ FOLDER = os.environ.get("HARP_SAVED") or None  # where Bingham's road answers ar
 WEBSITES = [site.strip().rstrip("/") for site in os.environ.get("HARP_WEBSITES", "http://localhost:5173").split(",") if site.strip()]
 
 planning = threading.Lock()  # planning is heavy and remembers its work, so one at a time
+line = deque()  # who plays shifts now (the first) and who waits, in order
+moved = threading.Condition()  # tells them that the line has moved
 
 
 class Failure(Exception):
     def __init__(self, status, *problems):
         self.status, self.problems = status, list(problems)
+
+
+class Abandoned(Exception):
+    """Whoever asked has gone: they closed the page, or changed the question."""
 
 
 class Limits(BaseModel):
@@ -260,6 +272,11 @@ def failure(request: Request, error: Failure):
     return problems_answer(error.status, error.problems)
 
 
+@app.exception_handler(Abandoned)
+def abandoned(request: Request, error: Abandoned):
+    return Response(status_code=499)  # nobody is left to read it
+
+
 @app.exception_handler(MapError)
 def map_error(request: Request, error: MapError):
     return problems_answer(422, error.problems)
@@ -419,10 +436,43 @@ def play_all(request, truck, hauls, filled, shift, chances, **changes):
     return results
 
 
+@contextmanager
+def my_turn(http):
+    """Wait in line, then have the server's processor to yourself. A question whose asker has gone is dropped, in line or half done."""
+    def still():
+        if from_thread.run(http.is_disconnected):
+            raise Abandoned
+
+    busy = Failure(503, "The server is busy with other questions. Please try again in a few minutes.")
+    mine, give_up = object(), time.monotonic() + TURN_SECONDS
+    with moved:
+        if len(line) > MOST_WAITING:
+            raise busy
+        line.append(mine)
+    try:
+        while line[0] is not mine:
+            with moved:
+                moved.wait(1)
+            still()
+            if time.monotonic() > give_up:
+                raise busy
+        still_wanted.set(still)  # only for this request
+        yield
+    finally:
+        with moved:
+            line.remove(mine)
+            moved.notify_all()
+
+
 @app.post("/api/fleet")
-def fleet(request: FleetRequest):
+def fleet(request: FleetRequest, http: Request):
     """Simulate a shift, with queues at shovels and dumps and traffic on the roads. Trucks keep their shovel, unless there is dispatch."""
     prices = asked_prices(request)
+    with my_turn(http):
+        return shift_answer(request, prices)
+
+
+def shift_answer(request, prices):
     truck, filled, trips, hauls, shift, without, fixed = fleet_plan(request)
     routes = [{"loaded": drive_points(trips[0], h.shovel, h.dump), "empty": drive_points(trips[1], h.dump, h.shovel)}
               for h in hauls]
@@ -530,27 +580,29 @@ def fleet(request: FleetRequest):
 
 
 @app.post("/api/fleet/numbers")
-def other_numbers(request: NumbersRequest):
+def other_numbers(request: NumbersRequest, http: Request):
     """The same shift with other numbers of trucks at one shovel. Apart from /api/fleet, because it takes as long again."""
-    truck, filled, _, hauls, shift, *_ = fleet_plan(request)
-    index = next((i for i, h in enumerate(hauls) if h.shovel == request.shovel), None)
-    if index is None:
-        raise PlanError(f"No trucks work at '{request.shovel}'.")
-    rows = try_trucks(truck, hauls, filled, shift, index, lucks(filled, request.shifts, request.seed))
+    with my_turn(http):
+        truck, filled, _, hauls, shift, *_ = fleet_plan(request)
+        index = next((i for i, h in enumerate(hauls) if h.shovel == request.shovel), None)
+        if index is None:
+            raise PlanError(f"No trucks work at '{request.shovel}'.")
+        rows = try_trucks(truck, hauls, filled, shift, index, lucks(filled, request.shifts, request.seed))
     return {"shovel": request.shovel, "shifts": min(request.shifts, TABLE_SHIFTS),
             "rows": [{"working": row.trucks, "tonnes": round(row.tonnes, 1), "shovel_busy_percent": round(row.shovel_busy_percent, 1),
                       "waiting_percent": round(row.waiting_percent, 1)} for row in rows]}
 
 
 @app.post("/api/fleet/compare")
-def compare_with_fixed(request: FleetRequest):
+def compare_with_fixed(request: FleetRequest, http: Request):
     """Dispatch against the best fixed split of the same trucks, on shifts that the split was not chosen on. Slow."""
     request = request.model_copy(update={"dispatch": request.dispatch or DispatchRequest(), "blast": None})
     if not request.shifts:
         raise PlanError("Let trips vary to compare fixed trucks with dispatch. When every trip takes the same time, there is little to dispatch for.")
     prices = asked_prices(request)
-    truck, filled, _, hauls, shift, _, fixed = fleet_plan(request)
-    fair = compare_dispatch(truck, fixed, hauls, filled, shift, lucks(filled, request.shifts, request.seed), request.seed)
+    with my_turn(http):
+        truck, filled, _, hauls, shift, _, fixed = fleet_plan(request)
+        fair = compare_dispatch(truck, fixed, hauls, filled, shift, lucks(filled, request.shifts, request.seed), request.seed)
     return {"shifts": fair.shifts, "practice": fair.practice, "splits": fair.splits, "shovels": [h.shovel for h in hauls],
             "rows": [{"name": t.name, "trucks": t.trucks, "tonnes": round(t.mean, 1), "ratio": t.ratio and round(t.ratio, 3),
                       "cost_per_tonne": money(shift_cost(prices, shift, sum(owned(n, shift.availability_percent) for n in t.trucks), sum(t.trucks),
@@ -559,14 +611,16 @@ def compare_with_fixed(request: FleetRequest):
 
 
 @app.post("/api/fleet/cheapest")
-def cheapest_fleet(request: CheapestRequest):
+def cheapest_fleet(request: CheapestRequest, http: Request):
     """The number of fixed trucks that makes a tonne cheapest, or that moves a target for the least money. Slow."""
     prices = asked_prices(request)
     # Rockfalls, blasts, breakdowns and dispatch are left out: a fleet is bought long before.
     request = request.model_copy(update={"dispatch": None, "blast": None, "rockfalls": None, "breakdowns": None})
-    truck, filled, trips, hauls, shift, *_ = fleet_plan(request)
-    waste = [trips[0].network.places[h.dump].kind != "crusher" for h in hauls]
-    found = cheapest(truck, hauls, filled, shift, prices, waste, lucks(filled, request.shifts, request.seed), request.seed, request.target_t)
+    with my_turn(http):
+        truck, filled, trips, hauls, shift, *_ = fleet_plan(request)
+        waste = [trips[0].network.places[h.dump].kind != "crusher" for h in hauls]
+        found = cheapest(truck, hauls, filled, shift, prices, waste, lucks(filled, request.shifts, request.seed), request.seed,
+                         request.target_t)
 
     def show(option):
         return {"trucks": option.trucks, "tonnes": round(option.tonnes, 1), "ratio": option.ratio and round(option.ratio, 3),

@@ -2206,3 +2206,53 @@ what Render's free plan gives. Render's processor may be slower or faster.
 https://render.com/docs/outbound-bandwidth, https://vercel.com/docs/git, https://vercel.com/docs/monorepos
 
 **Next:** the owner deploys `build` as a trial, then the real speeds are measured.
+
+## 2027-01-02: Task 36, part 2: the real server, and the speed fixes
+
+**Done before this task:** the owner deployed `build` on Render (Singapore, free) and Vercel.
+Website: https://harp-two.vercel.app. Server: https://harp-api.onrender.com.
+
+**Measured on the real server (2026-12-31), before any fix**
+
+| Question | Time |
+|---|---|
+| Waking up | 35 s |
+| First route after waking | 12 s |
+| First shift after waking | 41 s |
+| Shift, 30 random, awake | 29 to 31 s |
+| Shift with breakdowns | 90 s |
+| Dispatch comparison | 3 min 42 s |
+| Cheapest fleet | 4 min 20 s |
+| 4 shifts asked at once | about 2 min 25 s each |
+| A shift after 3 abandoned questions | 2 min 24 s |
+
+The website worked (route, shift, 3D with the photo, the small example map), with no script errors seen. For a route, a planned shift,
+5 random shifts and 3 breakdown shifts, the server's answers were identical to this computer's. Render's memory use is not yet read.
+
+**Options and choices**
+
+| Question | Options | Chosen |
+|---|---|---|
+| Where the usual answers are kept | In the website; on the server | Website: they show while the server still sleeps |
+| Random shifts for a changed setup online | 10 and say so; keep 30; pay for a bigger server | 10. The average is less certain |
+| The two long searches | Keep and save the usual answer; background job with progress; switch off online | Keep and save |
+
+**What was done**
+- The website brings the map and the answers for the usual setup: route, shift (typical, lowest, highest, dispatched), comparison, cheapest fleet.
+- While the server wakes, the website asks again instead of failing.
+- The server plays one shift or search at a time, in order. A question whose asker has gone is dropped, also half way through.
+  Waiting is cut off after 200 s (a choice), because a browser gives up after about 5 minutes.
+- A test recomputes every saved answer and fails when one is out of date.
+
+**Files:** new `web/src/usual.ts`, `web/src/usual.test.ts`, `web/src/usual/`, `tools/save_usual.py`, `tests/test_usual.py`, `tests/test_line.py`.
+Changed `api/main.py`, `harp/fleet.py`, `harp/data/variation.json`, `web/src/api.ts`, `fleet.ts`, `fleet.test.ts`, `FleetPanel.tsx`,
+`CostPanel.tsx`, `docs/DEPLOY.md`.
+
+**Commands and results:** `python -m pytest -q`: 867 passed, 1 expected failure (road 2). `npm test`: 201 passed. `npm run build`: succeeded.
+On a local server, after 3 abandoned shifts the next took 4 s, and 4 at once were answered one after another. In a browser, with the
+server off, the map, route and shift showed; a changed shift waited for the server to start and was then answered.
+
+**Not yet verified:** whether Render passes on that a visitor has gone. Without that, abandoned questions would still be played. The real
+times after these fixes are also not measured.
+
+**Limits:** one long search holds up everyone behind it. A search that takes more than about 5 minutes would be given up by the browser.

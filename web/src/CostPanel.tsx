@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { getCheapest, Problem, type Cheapest, type CostResult, type FuelRate, type Money } from "./api";
+import { getCheapest, ONLINE, Problem, type Cheapest, type CostResult, type FuelRate, type Money } from "./api";
 import { PRICES, usualPrice, type CostText } from "./fleet";
 import { placeName } from "./format";
 import { Assumed, Info, Section } from "./Info";
@@ -100,7 +100,7 @@ function CheapestFleet({ question, onTrucks }: { question: string; onTrucks: (tr
         <input inputMode="decimal" value={target} placeholder="any amount" disabled={busy} onChange={(event) => setTarget(event.target.value)} />
       </label>
       <button className="main-button" disabled={busy} onClick={ask}>{busy ? "Searching…" : "Find the cheapest fleet"}</button>
-      {busy && <p role="status">Playing hundreds of shifts. This can take a minute or more.</p>}
+      {busy && <p role="status">{ONLINE ? "Playing hundreds of shifts. This can take 4 minutes or more, longer if others are asking." : "Playing hundreds of shifts. This can take a minute or more."}</p>}
       {refused && <p className="problem">{refused}</p>}
       {found && <>
         <p role="status">{cheapestWords(found)}</p>

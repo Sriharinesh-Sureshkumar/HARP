@@ -1,3 +1,6 @@
+import binghamUrl from "../../harp/data/bingham.json?url";
+import { onlineQuestion, usualAnswer } from "./usual";
+
 // Talks to the HARP API. The types match what api/main.py sends.
 
 export type Point = number[]; // x, y, height, then more columns
@@ -343,8 +346,35 @@ export class Problem extends Error {
 
 const BASE: string = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
 
-async function ask<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(BASE + path, init);
+/** The website is on one host and the planning server, which sleeps when unused, on another. */
+export const ONLINE = BASE !== "";
+
+const RETRY_MS = 3000;
+const GIVE_UP_MS = 120_000;
+const QUICK_MS = 60_000; // a failure after longer than this was not the server waking, so the work is not asked for again
+const pause = () => new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+
+/** fetch, but online it asks again while the server is waking. */
+async function reach(url: string, init?: RequestInit): Promise<Response> {
+  const started = Date.now();
+  for (;;) {
+    const tried = Date.now();
+    const again = () => ONLINE && !init?.signal?.aborted && Date.now() - tried < QUICK_MS && Date.now() - started < GIVE_UP_MS;
+    try {
+      const response = await fetch(url, init);
+      // The host answers 502 to 504 while it wakes. The server's own "busy" is a 503 that says what is wrong.
+      const waking = [502, 503, 504].includes(response.status) && !(await response.clone().json().catch(() => null))?.problems;
+      if (!waking || !again()) return response;
+    } catch (error) {
+      if (!again()) throw error;
+    }
+    await pause();
+    if (init?.signal?.aborted) throw new DOMException("The question was changed.", "AbortError");
+  }
+}
+
+async function ask<T>(path: string, init?: RequestInit, url = BASE + path): Promise<T> {
+  const response = await reach(url, init);
   const body = await response.json().catch(() => null);
   if (response.ok && body) return body as T;
   if (body && Array.isArray(body.problems)) throw new Problem(body.problems);
@@ -353,15 +383,22 @@ async function ask<T>(path: string, init?: RequestInit): Promise<T> {
   throw new Problem([`The planning server is not working right now (error ${response.status}). Try again in a moment.`]);
 }
 
-export const getMap = (signal: AbortSignal) => ask<MineMap>("/api/map", { signal });
+/** Online the website brings the map itself, so the page opens while the server is still waking. */
+export function getMap(signal: AbortSignal) {
+  if (!ONLINE) return ask<MineMap>("/api/map", { signal });
+  void fetch(BASE + "/api/health").catch(() => {}); // wake it now, before the first real question
+  return ask<MineMap>("/api/map", { signal }, binghamUrl);
+}
 
-const send = <T>(path: string, body: unknown, signal?: AbortSignal) =>
-  ask<T>(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: typeof body === "string" ? body : JSON.stringify(body),
-    signal,
-  });
+function send<T>(path: string, body: unknown, signal?: AbortSignal) {
+  let question = typeof body === "string" ? JSON.parse(body) : body;
+  if (ONLINE) {
+    const saved = usualAnswer(path, question);
+    if (saved) return ask<T>(path, { signal }, saved);
+    question = onlineQuestion(question);
+  }
+  return ask<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(question), signal });
+}
 
 export const getPlan = (settings: TripSettings, signal: AbortSignal) => send<Plan>("/api/plan", settings, signal);
 
@@ -382,9 +419,6 @@ export const checkMap = (map: MineMap, signal: AbortSignal) => send<Warnings>("/
 /** The server reads the files, so the rules for a map live in one place. */
 export const openMap = (files: MapFile[]) => send<OpenedMap>("/api/open", { files });
 
-const RETRY_MS = 3000;
-const GIVE_UP_MS = 120_000;
-
 /** A free server sleeps when unused and takes about a minute to wake, so keep trying. */
 export async function getMapWhenAwake(signal: AbortSignal): Promise<MineMap> {
   const started = Date.now();
@@ -393,7 +427,7 @@ export async function getMapWhenAwake(signal: AbortSignal): Promise<MineMap> {
       return await getMap(signal);
     } catch (error) {
       if (signal.aborted || Date.now() - started > GIVE_UP_MS) throw error;
-      await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+      await pause();
       if (signal.aborted) throw error;
     }
   }

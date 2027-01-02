@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { getComparison, getFleet, getOtherNumbers, Problem, type Comparison, type DispatchResult, type DispatchRule, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
+import { getComparison, getFleet, getOtherNumbers, ONLINE, Problem, type Comparison, type DispatchResult, type DispatchRule, type FleetResult, type HaulResult, type OtherNumbers, type RandomShifts, type MineMap, type ShownShift, type TripSettings } from "./api";
 import { CostFacts, dollars, fuelWords, PriceBoxes } from "./CostPanel";
-import { BLAST, BREAKS, MARGIN, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, SPOT, TRUCKS, type BlastText, type BreakText, type FleetText, type RocksText } from "./fleet";
+import { BLAST, BREAKS, MARGIN, blastPlace, dumps, haulOf, normalCrusher, readFleet, ROCKS, shovels, SHIFTS, ONLINE_SHIFTS, SPOT, TRUCKS, type BlastText, type BreakText, type FleetText, type RocksText } from "./fleet";
 import { distance, duration, placeName, readableNames } from "./format";
 import { Assumed, Info, Section } from "./Info";
 import type { Leaves } from "./sites";
@@ -131,7 +131,7 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
         </fieldset>
         {text.luck.on && <>
           <div className="pair shift">
-            {box("Random shifts", text.luck.shifts, SHIFTS, (shifts) => onText({ ...text, luck: { ...text.luck, shifts } }))}
+            {box("Random shifts", text.luck.shifts, ONLINE ? String(ONLINE_SHIFTS) : SHIFTS, (shifts) => onText({ ...text, luck: { ...text.luck, shifts } }))}
             <label>
               Show the shift
               <select value={text.luck.show} onChange={(event) => onText({ ...text, luck: { ...text.luck, show: /^\d+$/.test(event.target.value) ? Number(event.target.value) : event.target.value as ShownShift } })}>
@@ -143,6 +143,7 @@ export function FleetForm({ mine, text, onText, leaves, onLeaves, picking, onPic
             </label>
           </div>
           <button className="quiet-button" onClick={() => onText({ ...text, luck: { ...text.luck, seed: text.luck.seed + 1, show: typeof text.luck.show === "number" ? "typical" : text.luck.show } })}>Play other random shifts</button>
+          {ONLINE && <p>Online, the usual setup shows a saved answer from {SHIFTS} random shifts. Other setups play {ONLINE_SHIFTS}, to save time. Type a number to choose.</p>}
         </>}
       </Section>
       <BlastBoxes mine={mine} blast={text.blast} place={blastPlace(text, mine)} picking={picking} onPicking={onPicking}
@@ -453,7 +454,7 @@ export function FleetResults({ mine, text, onText, drive, problem, onResult }: {
           {result.hauls.map((haul) => <HaulFacts key={haul.shovel} haul={haul} busy={result.dump_busy_percent[haul.dump] ?? 0} question={answered} dispatched={Boolean(result.dispatch)} broken={Boolean(result.breakdowns)} />)}
         </>
       )}
-      {busy && <p className="busy">Simulating the shift…</p>}
+      {busy && <p className="busy">Simulating the shift…{ONLINE && " This can take a minute, longer if others are asking."}</p>}
     </div>
   );
 }
@@ -500,7 +501,7 @@ function Compare({ question, rule }: { question: string; rule: DispatchRule }) {
   return (
     <>
       {!found && <button className="main-button" disabled={asked} onClick={() => { setRefused(null); setAsked(true); }}>{asked ? "Comparing…" : "Compare with the best fixed split"}</button>}
-      {asked && !found && <p role="status">Playing hundreds of shifts. This can take a minute or more.</p>}
+      {asked && !found && <p role="status">{ONLINE ? "Playing hundreds of shifts. This can take 4 minutes or more, longer if others are asking." : "Playing hundreds of shifts. This can take a minute or more."}</p>}
       {refused && <p className="problem">{refused}</p>}
       {found && <>
         <p role="status">{compareWords(row(rule).tonnes, row("best").tonnes, row(rule).better, found.shifts)}</p>

@@ -28,6 +28,7 @@ reaches into it, the shift is played again with that truck held back one drive e
 
 import json
 import math
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from heapq import heappop, heappush
 from importlib.resources import files
@@ -40,6 +41,9 @@ from harp.fuel import Fuel, fuel_used
 from harp.luck import AVERAGE_DRIVE, BUCKET, PLANNED, SLOWEST_DRIVE, Chance, Luck
 from harp.rockfall import Plan, RockPlan, Rocks, rock_events
 from harp.traffic import Drive, Traffic, join, way_for
+
+# Called before every run, if set. It raises to stop a long search that nobody is waiting for. The planning server uses it.
+still_wanted = ContextVar("still_wanted", default=None)
 
 # Limits, chosen by us to catch typing mistakes and to keep one run short.
 MOST_TRUCKS = 100  # for each shovel
@@ -645,6 +649,8 @@ def crushed(crusher, tipped, end):
 
 def run(truck, hauls, load, shift, luck=None):
     """Simulate a shift and add everything up. Nothing after the end is counted."""
+    if check := still_wanted.get():
+        check()
     end = shift.seconds
     rocks = Rocks(shift.rocks.falls(luck, end), shift.rocks.detours) if shift.rocks else None
     breaks = shift.breaks.of_shift(luck, hauls, end) if shift.breaks else None

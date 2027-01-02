@@ -77,6 +77,7 @@ export interface LuckText {
 }
 
 export const SHIFTS = String(variationData.shifts);
+export const ONLINE_SHIFTS = variationData.online_shifts;
 
 export interface BlastText {
   on: boolean;
@@ -166,7 +167,9 @@ export function readFleet(text: FleetText, mine: MineMap): FleetPart | string {
   }
   const { luck } = text;
   if (luck.on && luck.shifts.trim() && !/^[1-9]\d*$/.test(luck.shifts.trim())) return "Random shifts must be a whole number above 0.";
-  const part: FleetPart = { hauls, dump_spots, crushers, shifts: luck.on ? Number(luck.shifts.trim() || SHIFTS) : 0 };
+  const part: FleetPart = { hauls, dump_spots, crushers, shifts: luck.on ? undefined : 0 };
+  // Left out when nothing is typed: the server then plays its usual number, and online the website says how many (usual.ts).
+  if (luck.on && luck.shifts.trim()) part.shifts = Number(luck.shifts.trim());
   if (!text.traffic) part.traffic = false;
   if (luck.on) Object.assign(part, { seed: luck.seed, show: luck.show });
   for (const [name, typed, what] of [
